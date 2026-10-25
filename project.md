@@ -1,6 +1,6 @@
 # project.md — система обучения шрифту Брайля «Braille Bot»
 
-**Версия:** release candidate 1.0 (25.10.2026)
+**Версия:** release candidate 2.0 (25.10.2026) — GUI переписан с pygame на PySide6 (Qt) с Material-оформлением
 **Назначение:** обучающая система для незрячих учащихся школы-интерната: тренажёр шеститочечного Брайля с адаптивной программой диктантов, аппаратным вводом с матрицы герконов (Arduino) и просмотром результатов преподавателем через ВК-бот.
 
 ---
@@ -14,31 +14,30 @@
 ```mermaid
 flowchart LR
     subgraph Ученик["Рабочее место ученика (Windows-ПК)"]
-        A1["Главное меню<br/>main.py (pygame)"]
-        A2["Тренажёр BrailleAppAdaptive.py<br/>свободный режим + диктанты"]
-        A3["Матрица герконов<br/>arduino.py + braille04.ino<br/>(Arduino UNO, COM-порт)"]
+        A1["Главное окно + меню<br/>gui/pages/menu.py (PySide6)"]
+        A2["Тренажёр gui/pages/trainer.py<br/>свободный режим + диктанты"]
+        A3["Матрица герконов<br/>gui/pages/arduino.py<br/>(Arduino UNO, COM-порт)"]
         A4["Клавиатура: numpad / Перкинс<br/>(3 раскладки)"]
         A5["Синтез речи pyttsx3<br/>(SAPI5) + озвучка .ogg"]
     end
 
     subgraph Преподаватель["Рабочее место преподавателя"]
         B1["VK-бот<br/>vk_dictation_bot.py<br/>(long poll группы ВК)"]
-        B2["Админ-панель<br/>admin/panel.py<br/>(локально на ПК)"]
+        B2["Админ-панель<br/>gui/admin_panel.py<br/>(QTableView, локально)"]
     end
 
     subgraph Данные["Хранилище"]
         C1[("PostgreSQL<br/>students · dictation_results<br/>· dictation_mistakes")]
     end
 
-    A1 -->|"subprocess"| A2
-    A1 -->|"subprocess"| A3
+    A1 -->|"внутрипроцессная навигация"| A2
+    A1 -->|"внутрипроцессная навигация"| A3
     A4 --> A2
     A3 -->|"serial 9600 бод"| A2
     A5 <--> A2
     A2 -->|"psycopg2, пул соединений"| C1
     B2 -->|"psycopg2"| C1
     B1 -->|"psycopg2, пул"| C1
-    B1 <-->|"VK Bot API"| B2
 ```
 
 **Поток данных урока:**
@@ -52,18 +51,18 @@ flowchart LR
 
 | Пакет | Ответственность |
 |---|---|
-| `main.py` + `core/` | точка входа, окно pygame, маршрутизатор экранов, синглтон-сессия (текущий ученик/режим), логирование |
-| `ui/main_menu.py` | главное меню (4 кнопки, запускают экраны как отдельные процессы) |
-| `BrailleAppAdaptive.py` | игровой цикл тренажёра: свободный режим + диктант, горячие клавиши |
-| `input_modes/` | три раскладки ввода: обычная (numpad), инвертированная, горизонтальная «Перкинс» (S D F / J K L) + ввод с Arduino |
+| `main.py` + `gui/` | точка входа (`--mode menu/free/dictation/admin`), QApplication, Material-тема (qt-material), главное окно с внутрипроцессной навигацией (QStackedWidget) |
+| `gui/pages/` | страницы: меню (Alt+1…4, доступно скринридерам), тренажёр (свободный режим + диктант), матрица герконов; `gui/admin_panel.py` — панель преподавателя (QTableView) |
+| `gui/widgets/` | шеститочие Брайля и отображение слова PNG-буквами (paintEvent) |
+| `input_modes/` | три раскладки ввода: обычная (numpad), инвертированная, горизонтальная «Перкинс» (S D F / J K L) + ввод с Arduino; клавиши — нейтральные имена, независимые от GUI-фреймворка |
+| `audio/` | воспроизведение .ogg (sounddevice + soundfile): ленивая загрузка с LRU-кэшем, поток-проигрыватель; системные фразы с именованными индексами |
 | `recognition/` | таблица Брайля (pin → буква) и преобразователь паттерна точек |
-| `reading/free_mode.py` | свободный режим: слово на экране (PNG-буквы), предпросмотр буквы, озвучка |
-| `dictation/` | модуль диктанта и адаптивный построитель очереди слов |
-| `dictionaries/` | словарь: 29 диктантов (начальный + по буквам), звуки системных сообщений |
+| `dictation/` | модуль диктанта (GUI-независимый: показ через view-колбэк, паузы через планировщик) и адаптивный построитель очереди слов |
+| `dictionaries/` | чистые данные: словарь 28 диктантов, таблицы кодов (без аудио и GUI-импортов) |
 | `speech/tts.py` | синтез речи (pyttsx3, каждый вызов — отдельный процесс, чтобы не блокировать UI) |
 | `database/` | пул соединений и все SQL-запросы (StudentDB) |
-| `admin/`, `feedback/` | панель администратора, агрегированная статистика |
-| `resources/` | загрузка PNG/OGG с поддержкой PyInstaller (`sys._MEIPASS`) |
+| `feedback/` | агрегированная статистика |
+| `resources/` | реестр путей PNG/OGG с поддержкой PyInstaller (`sys._MEIPASS`); загрузка ленивая |
 
 ### 1.3 Схема базы данных
 
@@ -129,17 +128,25 @@ erDiagram
 
 | Слой | Технология | Версия |
 |---|---|---|
-| Язык | Python | 3.10+ (тестировалось на 3.13) |
-| GUI/мультимедиа | pygame | 2.5.2 |
+| Язык | Python | 3.10+ (тестировалось на 3.12/3.13) |
+| GUI | PySide6 (Qt 6, растровый рендер без GPU) + qt-material | 6.8.2.1 / 2.17 |
+| Аудио .ogg | sounddevice (PortAudio) + soundfile (libsndfile), лениво с LRU-кэшем | 0.5.6 / 0.14.0 |
 | Синтез речи | pyttsx3 (SAPI5, Windows) | 2.90 |
 | БД | PostgreSQL (облако Supabase или локальный сервер) | 14+ |
-| Драйвер БД | psycopg2-binary (пул `SimpleConnectionPool`) | 2.9.9 |
+| Драйвер БД | psycopg2-binary (пул `SimpleConnectionPool`) | 2.9.10 |
 | Serial | pyserial | 3.5 |
 | VK-бот | vk_api (Bot Long Poll, клавиатуры) | 11.9.9 |
 | Конфигурация | python-dotenv (`.env`) | 1.0.1 |
-| Сборка exe | PyInstaller (onefile) | 6.6.0 |
+| Сборка exe | PyInstaller (onedir) | 6.10.0 |
 | Тесты | pytest | ≥7.4 |
 | Микроконтроллер | Arduino UNO, 6 герконов, скетч на C (Arduino IDE) | — |
+
+До 25.10.2026 графический слой работал на pygame 2.6.1 (самописная отрисовка
+кнопок/таблиц, переходы между экранами через subprocess). Причины перехода на
+PySide6: Material-оформление (qt-material), событийная модель вместо цикла
+60 FPS (процессор в простое ~0 % — важно для слабых школьных ПК), работа без
+GPU-драйверов, поддержка скринридеров (UIA/NVDA) и внутрипроцессная навигация,
+которая заработала в exe (дефект Д-13 закрыт).
 
 Полный список с фиксацией версий — `app/requirements.txt` и `vk_bot/requirements.txt`.
 
@@ -224,10 +231,12 @@ psql -U postgres -c "GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN DATABASE
 cd app
 .venv\Scripts\activate
 pyinstaller BrailleBot.spec
-:: результат: dist\BrailleBot.exe; рядом с exe положить .env
+:: результат: dist\BrailleBot\BrailleBot.exe (режим onedir — без распаковки
+:: в temp при каждом старте, быстрее на школьных HDD); рядом с exe положить .env
 ```
 
-> ⚠️ Известное ограничение: в exe не работают кнопки меню, запускающие другие экраны (`core/router.py` открывает их как процессы с исходниками). Для эксплуатации в школе используйте запуск из исходников (`deploy.bat` / `python main.py`).
+Все кнопки меню работают и в exe: экраны — страницы одного процесса.
+Админ-панель запускается отдельно: `BrailleBot.exe --mode admin`.
 
 ### 4.7. Прошивка Arduino
 
@@ -239,8 +248,10 @@ pyinstaller BrailleBot.spec
 
 ```bat
 cd app
-python -m pytest tests -v     :: 140 тестов: таблица Брайля (вкл. ГОСТ), распознаватель, адаптивный подбор слов, словарь
+python -m pytest tests -v     :: 197 тестов: таблица Брайля (вкл. ГОСТ), распознаватель,
+                              :: адаптивный подбор слов, раскладки ввода, диктант, аудио
 python test_paths.py          :: проверка путей ресурсов
+python verify_gui_offscreen.py :: интеграционная проверка GUI на БД из .env (без экрана и звука)
 ```
 
 **Важно:** все найденные дефекты, исправления и результаты проверок
@@ -263,7 +274,11 @@ python test_paths.py          :: проверка путей ресурсов
 
 ```
 release_candidate/
-├── app/               — приложение-тренажёр (pygame)
+├── app/               — приложение-тренажёр (PySide6 + Material)
+│   ├── gui/           — окна и страницы (меню, тренажёр, матрица, админка)
+│   ├── audio/         — бэкенд .ogg (sounddevice+soundfile, LRU-кэш)
+│   └── ...            — логика: recognition, dictation, input_modes,
+│                        dictionaries, database, speech, resources, tests
 ├── vk_bot/            — VK-бот преподавателя
 ├── db/
 │   ├── schema.sql             — DDL локальной PostgreSQL (идемпотентный)

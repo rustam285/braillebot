@@ -51,13 +51,13 @@ def open_serial(port: str, baud: int = BAUD_RATE) -> serial.Serial | None:
     try:
         logger.info(f"Попытка подключения к Arduino на порту {port} (baud={baud})...")
         s = serial.Serial(port, baud, timeout=0.1)
-        logger.info(f"✅ Arduino успешно подключена: {port}")
+        logger.info(f"[OK] Arduino успешно подключена: {port}")
         return s
     except serial.SerialException as e:
-        logger.error(f"❌ Не удалось открыть порт {port}: {e}", exc_info=True)
+        logger.error(f"[FAIL] Не удалось открыть порт {port}: {e}", exc_info=True)
         return None
     except Exception as e:
-        logger.error(f"❌ Неожиданная ошибка при подключении к {port}: {e}", exc_info=True)
+        logger.error(f"[FAIL] Неожиданная ошибка при подключении к {port}: {e}", exc_info=True)
         return None
 
 

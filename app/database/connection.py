@@ -48,7 +48,9 @@ def _init_pool() -> pool.SimpleConnectionPool:
             dsn=config.DATABASE_URL,
             connect_timeout=config.DB_CONNECT_TIMEOUT,
         )
-        logger.info("✅ Пул соединений успешно создан")
+        # [OK] вместо эмодзи: в консолях cp866/cp1251 и в exe без консоли
+        # эмодзи роняет StreamHandler (дефект Д-9)
+        logger.info("[OK] Пул соединений успешно создан")
         return connection_pool
     except psycopg2.OperationalError as e:
         error_msg = f"Не удалось создать пул соединений: {e}"
@@ -84,7 +86,7 @@ def _init_dict_pool() -> pool.SimpleConnectionPool:
             connect_timeout=config.DB_CONNECT_TIMEOUT,
             cursor_factory=psycopg2.extras.DictCursor,
         )
-        logger.info("✅ Пул DictCursor соединений успешно создан")
+        logger.info("[OK] Пул DictCursor соединений успешно создан")
         return connection_pool
     except psycopg2.OperationalError as e:
         error_msg = f"Не удалось создать пул DictCursor соединений: {e}"

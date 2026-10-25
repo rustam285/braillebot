@@ -16,6 +16,15 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+# Консоль Windows по умолчанию cp866/cp1251: эмодзи и прочие символы
+# вне кодировки роняют StreamHandler с UnicodeEncodeError (дефект Д-9).
+# Заменяем некодируемые символы, а не роняем логирование.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except Exception:
+        pass
+
 
 def setup_logger(
     name: str,
