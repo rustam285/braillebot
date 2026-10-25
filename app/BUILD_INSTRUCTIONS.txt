@@ -1,0 +1,178 @@
+# Инструкция по сборке BrailleBot.exe
+
+**Дата:** 02.05.2026
+**Статус:** Готово к сборке
+
+---
+
+## Подготовка
+
+Все необходимые файлы уже на месте:
+- ✅ `BrailleBot.spec` - конфигурация PyInstaller
+- ✅ `main.py` - точка входа
+- ✅ `requirements.txt` - зависимости
+- ✅ Папки `images/` и `sounds/` с ресурсами
+
+---
+
+## Шаги сборки
+
+### 1. Откройте командную строку Windows (cmd или PowerShell)
+
+```cmd
+cd "G:\Курсач финал\Программа\locales"
+```
+
+### 2. Убедитесь, что PyInstaller установлен
+
+```cmd
+pip install pyinstaller
+```
+
+Если PyInstaller уже установлен, увидите:
+```
+Requirement already satisfied: pyinstaller
+```
+
+### 3. Запустите сборку
+
+```cmd
+pyinstaller BrailleBot.spec
+```
+
+**Время сборки:** 2-5 минут
+
+**Ожидаемый вывод:**
+```
+Building Analysis...
+Building PYZ...
+Building EXE...
+Building EXE from EXE-00.toc completed successfully.
+```
+
+### 4. Результат
+
+После успешной сборки:
+```
+dist/
+└── BrailleBot.exe  (готовый исполняемый файл)
+```
+
+---
+
+## Проверка работы
+
+### Запустите .exe:
+
+```cmd
+cd dist
+BrailleBot.exe
+```
+
+**Ожидаемый результат:**
+- ✅ Открывается главное меню
+- ✅ Нет ошибок FileNotFoundError
+- ✅ Звуки воспроизводятся
+- ✅ Изображения отображаются
+
+---
+
+## Если возникли ошибки
+
+### Ошибка: "pyinstaller: command not found"
+
+**Решение:**
+```cmd
+python -m pip install pyinstaller
+```
+
+### Ошибка: "Failed to execute script"
+
+**Решение:** Соберите с консолью для отладки:
+
+1. Откройте `BrailleBot.spec`
+2. Найдите строку: `console=False`
+3. Измените на: `console=True`
+4. Пересоберите: `pyinstaller BrailleBot.spec`
+5. Запустите и посмотрите ошибки в консоли
+
+### Ошибка: "No module named 'pyttsx3.drivers.sapi5'"
+
+**Решение:** Уже добавлено в spec-файл в `hiddenimports`
+
+### Ошибка: "images folder not found"
+
+**Решение:** Убедитесь, что папки `images/` и `sounds/` находятся в той же директории, что и `main.py`
+
+---
+
+## Альтернативный способ (без spec-файла)
+
+Если spec-файл не работает, используйте прямую команду:
+
+```cmd
+pyinstaller --name="BrailleBot" ^
+    --onefile ^
+    --windowed ^
+    --add-data "images;images" ^
+    --add-data "sounds;sounds" ^
+    --add-data ".env;." ^
+    --hidden-import=pyttsx3.drivers ^
+    --hidden-import=pyttsx3.drivers.sapi5 ^
+    --hidden-import=psycopg2 ^
+    --hidden-import=serial ^
+    --collect-all pygame ^
+    main.py
+```
+
+**Примечание:** Символ `^` используется для переноса строки в cmd. В PowerShell используйте `` ` `` вместо `^`.
+
+---
+
+## Размер файла
+
+**Ожидаемый размер:** 50-150 МБ
+
+Если размер слишком большой, можно:
+1. Использовать UPX компрессию (уже включена в spec)
+2. Собрать в папку вместо одного файла (`--onedir`)
+
+---
+
+## Распространение
+
+После успешной сборки скопируйте:
+```
+dist/
+├── BrailleBot.exe
+├── .env (создайте из .env.example)
+├── README.md
+└── INSTALL.md
+```
+
+**Важно:** Пользователи должны создать свой `.env` файл с настройками БД.
+
+---
+
+## Быстрая команда (всё в одной строке)
+
+Для cmd:
+```cmd
+cd "G:\Курсач финал\Программа\locales" && pyinstaller BrailleBot.spec
+```
+
+Для PowerShell:
+```powershell
+cd "G:\Курсач финал\Программа\locales"; pyinstaller BrailleBot.spec
+```
+
+---
+
+## Статус
+
+✅ Spec-файл готов
+✅ Структура проекта корректна
+✅ Все зависимости указаны
+⏳ Ожидается запуск сборки
+
+**Следующий шаг:** Откройте cmd/PowerShell и выполните команду сборки.

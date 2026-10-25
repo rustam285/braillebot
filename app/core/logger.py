@@ -1,0 +1,84 @@
+"""
+core/logger.py
+
+Централизованная система логирования для всего проекта.
+Логи пишутся в консоль и в файл logs/braille_bot.log.
+
+Использование:
+    from core.logger import setup_logger
+    logger = setup_logger(__name__)
+    logger.info("Сообщение")
+    logger.error("Ошибка", exc_info=True)
+"""
+
+import logging
+import sys
+from pathlib import Path
+from typing import Optional
+
+
+def setup_logger(
+    name: str,
+    level: int = logging.INFO,
+    log_file: Optional[str] = None
+) -> logging.Logger:
+    """
+    Создает и настраивает logger с выводом в консоль и файл.
+
+    Args:
+        name: Имя логгера (обычно __name__ модуля)
+        level: Уровень логирования (DEBUG, INFO, WARNING, ERROR, CRITICAL)
+        log_file: Путь к файлу логов (по умолчанию logs/braille_bot.log)
+
+    Returns:
+        Настроенный logger
+    """
+    logger = logging.getLogger(name)
+
+    # Если у логгера уже есть обработчики, не добавляем новые
+    if logger.handlers:
+        return logger
+
+    logger.setLevel(level)
+    logger.propagate = False
+
+    # Формат логов
+    formatter = logging.Formatter(
+        fmt='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+        datefmt='%Y-%m-%d %H:%M:%S'
+    )
+
+    # Консольный вывод
+    console_handler = logging.StreamHandler(sys.stdout)
+    console_handler.setLevel(level)
+    console_handler.setFormatter(formatter)
+    logger.addHandler(console_handler)
+
+    # Файловый вывод
+    if log_file is None:
+        log_dir = Path(__file__).parent.parent / "logs"
+        log_dir.mkdir(exist_ok=True)
+        log_file = str(log_dir / "braille_bot.log")
+
+    try:
+        file_handler = logging.FileHandler(
+            log_file,
+            encoding='utf-8',
+            mode='a'
+        )
+        file_handler.setLevel(level)
+        file_handler.setFormatter(formatter)
+        logger.addHandler(file_handler)
+    except (OSError, PermissionError) as e:
+        # Если не удалось создать файл логов, продолжаем только с консолью
+        logger.warning(f"Не удалось создать файл логов {log_file}: {e}")
+
+    return logger
+
+
+def get_logger(name: str) -> logging.Logger:
+    """
+    Получить существующий logger или создать новый.
+    Удобная обертка над setup_logger.
+    """
+    return setup_logger(name)

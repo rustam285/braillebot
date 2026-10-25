@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Виртуальные окружения
+.venv/
+venv/
+
+# Секреты (ФЗ-152: .env никогда не в репозиторий)
+.env
+.env.*
+!.env.example
+
+# Логи и артефакты
+logs/
+*.log
+
+# Сборка PyInstaller
+build/
+dist/
+
+# Служебные папки инструментов
+.mimosa/
+.zcode/
+
+# ОС
+Thumbs.db
+.DS_Store
