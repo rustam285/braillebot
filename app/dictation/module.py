@@ -1,23 +1,42 @@
 """
 dictation/module.py
+
+Логика диктанта: очередь диктантов и слов, оценивание, сохранение
+результатов в БД.
+
+Модуль не знает ни про GUI, ни про аудио-бэкенд:
+- очистку экрана делегирует объекту view (достаточно метода clear_view);
+- отсрочки между объявлениями выполняет планировщик schedule(delay_ms, fn),
+  внедряемый снаружи: в Qt это QTimer.singleShot (окно не замирает),
+  в тестах — ручной сбор шагов. По умолчанию — синхронная пауза.
 """
 
 import datetime
-import threading
-import pygame
+import time
 
-from dictionaries import letters_for_dictations, sounds, play_sound
+from audio import play_sound
+from audio.sounds import sounds, S
+from dictionaries import letter_code_map
 from resources.loader import words_for_dict, letters
 from database import StudentDB
 from speech.tts import TTSWorker
+from config import config
 from .queue_builder import build_word_list, get_available_dictations
 
 
+def _inline_schedule(delay_ms: int, fn):
+    """Синхронный планировщик по умолчанию (автономный запуск без GUI)."""
+    time.sleep(delay_ms / 1000)
+    fn()
+
+
 class DictationModule:
-    def __init__(self, student_id: str, braille_app, db: StudentDB):
+    def __init__(self, student_id: str, db: StudentDB,
+                 view=None, scheduler=None):
         self.student_id  = student_id
-        self.braille_app = braille_app
         self.db          = db
+        self.view        = view
+        self._schedule   = scheduler or _inline_schedule
         self.today       = datetime.date.today().strftime("%Y-%m-%d")  # ISO: корректная сортировка и единый формат с БД
         self.tts         = TTSWorker()
 
@@ -63,9 +82,12 @@ class DictationModule:
 
     # ── Навигация ─────────────────────────────────────────────────
     def clear_win(self):
-        self.braille_app._clear_screen()
-        self.braille_app.free.clear_word()
-        self.braille_app.input.reset()
+        if self.view is not None:
+            self.view.clear_view()
+
+    def _begin_words(self, words: list):
+        self.word_queue = iter(words)
+        self.next_word()
 
     def next_letter(self):
         self._save_current_dictation()
@@ -77,23 +99,33 @@ class DictationModule:
             self._current_result = {"errors": 0, "mistakes": [], "grade": 10}
 
             if self.current_letter == "Начальный диктант":
-                play_sound(sounds[8])
-                pygame.time.delay(5500)
+                play_sound(sounds[S.ANNOUNCE_INIT])
+                self._schedule(
+                    config.DELAY_INITIAL_DICTATION,
+                    lambda: self._begin_words(words),
+                )
             else:
-                from dictionaries import letter_code_map
-                play_sound(sounds[6])
-                pygame.time.delay(4500)
-                letters[letter_code_map[self.current_letter.lower()]].play_sound()
+                play_sound(sounds[S.ANNOUNCE_LETTER])
+                letter_pin = letter_code_map[self.current_letter.lower()]
 
-            self.word_queue = iter(words)
-            self.next_word()
+                def _announce_letter():
+                    letters[letter_pin].play_sound()
+                    self._begin_words(words)
+
+                self._schedule(
+                    config.DELAY_LETTER_ANNOUNCEMENT, _announce_letter
+                )
 
         except StopIteration:
-            self.clear_win()
-            play_sound(sounds[0])
-            self.current_letter  = None
-            self.current_word    = None
-            self._current_result = None
+            self._finish()
+
+    def _finish(self):
+        self.clear_win()
+        play_sound(sounds[S.DONE])
+        self.current_letter    = None
+        self.current_word      = None
+        self._current_result   = None
+        self.word_queue        = None
 
     def next_word(self):
         if self.word_queue is None:
@@ -101,10 +133,16 @@ class DictationModule:
             return
         try:
             self.current_word = next(self.word_queue)
-            pygame.time.delay(2500)
-            play_sound(sounds[2])
-            pygame.time.delay(2500)
-            play_sound(words_for_dict[self.current_word])
+
+            def _say_word_command():
+                play_sound(sounds[S.TYPE_WORD])
+                self._schedule(
+                    config.DELAY_BEFORE_WORD,
+                    lambda: play_sound(words_for_dict[self.current_word]),
+                )
+
+            self._schedule(config.DELAY_AFTER_SOUND, _say_word_command)
+
         except StopIteration:
             self.next_letter()
 
@@ -112,23 +150,20 @@ class DictationModule:
     def check_word(self, user_word: str):
         if user_word.lower() == "стоп":
             self._save_current_dictation()
-            play_sound(sounds[0])
-            self.clear_win()
-            self.current_letter  = None
-            self.current_word    = None
-            self._current_result = None
+            play_sound(sounds[S.DONE])
+            self._finish()
             return
 
         if not self.current_word:
             return
 
-        # Сравнение без учёта регистра: BrailleAppAdaptive передаёт слово
+        # Сравнение без учёта регистра: тренажёр передаёт слово
         # в нижнем регистре, а в словаре есть слова с заглавной буквой
         # («Тома», «Дима») — раньше они всегда засчитывались как ошибка
         if user_word.lower() == self.current_word.lower():
-            play_sound(sounds[5])
+            play_sound(sounds[S.RIGHT])
         else:
-            play_sound(sounds[4])
+            play_sound(sounds[S.WRONG])
             self._record_mistake(self.current_word)
 
         self.clear_win()

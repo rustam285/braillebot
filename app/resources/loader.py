@@ -1,11 +1,20 @@
-import pygame
+"""
+resources/loader.py
+
+Реестр ресурсов: PNG-буквы и .ogg-звуки.
+
+В отличие от прежней версии ничего не декодирует и не грузит в память
+на этапе импорта (раньше здесь создавались 200+ pygame.mixer.Sound) —
+модуль лишь сканирует каталоги и раздаёт лёгкие ссылки. Картинки и
+звуки открываются потребителями по требованию.
+"""
+
 import os
 import sys
+
+from audio.backend import SoundRef
 from dictionaries import letter_code_map, dictations
 from core.logger import setup_logger
-
-pygame.init()
-pygame.mixer.init()
 
 logger = setup_logger(__name__)
 
@@ -31,39 +40,29 @@ def resource_path(relative_path: str) -> str:
     return full_path
 
 
-# ── Класс буквы Брайля ────────────────────────────────────────────
-class BrailleLetter:
-    def __init__(self, image_path: str | None, sound_path: str):
-        try:
-            self.image = (
-                pygame.image.load(resource_path(image_path))
-                if image_path else None
-            )
-        except Exception as e:
-            logger.error(f"Ошибка загрузки изображения {image_path}: {e}")
-            self.image = None
+# ── Буква Брайля: пути к картинке и звуку ─────────────────────────
+class LetterResource:
+    """Ленивый ресурс буквы: пути без загрузки содержимого."""
 
-        try:
-            self.sound = pygame.mixer.Sound(resource_path(sound_path))
-            logger.debug(f"Звук загружен: {sound_path}")
-        except Exception as e:
-            logger.error(f"Ошибка загрузки звука {sound_path}: {e}", exc_info=True)
-            raise
+    __slots__ = ("image_path", "sound")
+
+    def __init__(self, image_path: str | None, sound_path: str | None):
+        self.image_path = image_path
+        self.sound = SoundRef(sound_path)
 
     def play_sound(self):
-        if self.sound:
-            self.sound.play()
+        from audio import play_sound
+        play_sound(self.sound)
 
 
-# ── Загрузка букв из папки images ────────────────────────────────
+# ── Сканирование images/ (только имена файлов) ────────────────────
 images_dir = "images"
 sounds_dir = "sounds"
 
 letters_data: dict = {}
 
-# Используем resource_path для получения абсолютного пути к папке images
 images_full_path = resource_path(images_dir)
-logger.info(f"Загрузка букв из: {images_full_path}")
+logger.info(f"Сканирование букв в: {images_full_path}")
 
 if not os.path.exists(images_full_path):
     logger.error(f"Папка images не найдена: {images_full_path}")
@@ -80,32 +79,35 @@ for image_file in os.listdir(images_full_path):
     if os.path.exists(resource_path(sound_path)):
         letter_code = letter_code_map.get(letter_name, -1)
         letters_data[letter_code] = (image_path, sound_path)
-        logger.debug(f"Буква '{letter_name}' загружена (код: {letter_code})")
+        logger.debug(f"Буква '{letter_name}' зарегистрирована (код: {letter_code})")
     else:
         logger.warning(f"Звук буквы «{letter_name}» не найден: {sound_path}")
 
-# Специальный случай — перенабор
+# Специальный случай — перенабор (без картинки)
 letters_data[-1] = (None, os.path.join(sounds_dir, "набрать букву заново.ogg"))
 
-logger.info(f"Загружено букв: {len(letters_data)}")
+logger.info(f"Зарегистрировано букв: {len(letters_data)}")
 
 letters = {
-    pin: BrailleLetter(img, snd)
+    pin: LetterResource(img, snd)
     for pin, (img, snd) in letters_data.items()
 }
 
-logger.info(f"Создано объектов BrailleLetter: {len(letters)}")
-
-images = {pin: letter.image for pin, letter in letters.items() if letter.image}
+# PNG-пути по pin-коду (виджет загружает QPixmap по требованию)
+images = {
+    pin: resource_path(letter.image_path)
+    for pin, letter in letters.items()
+    if letter.image_path
+}
 
 # Пробел
 if 0 not in images:
     space_path = resource_path(os.path.join("images", "пробел.png"))
     if os.path.exists(space_path):
-        images[0] = pygame.image.load(space_path)
+        images[0] = space_path
 
 
-# ── Загрузка звуков слов ──────────────────────────────────────────
+# ── Звуки слов диктантов ──────────────────────────────────────────
 words_sounds_dir = os.path.join(sounds_dir, "words")
 
 # Плоский список всех слов из диктантов
@@ -113,26 +115,14 @@ all_words: list = []
 for letter_words in dictations.values():
     all_words.extend(letter_words)
 
-# Заглушка — тихий звук длиной 0.1 сек, чтобы не падать при None
-def _silent_sound() -> pygame.mixer.Sound:
-    """Возвращает пустой звук — используется как fallback."""
-    buf = pygame.sndarray.make_sound(
-        pygame.surfarray.array2d(
-            pygame.Surface((1, 1))
-        ).astype("int16") * 0
-    )
-    return buf
-
 words_for_dict: dict = {}
 
 for word in all_words:
-    sound_path    = os.path.join(words_sounds_dir, f"{word}.ogg")
-    full_path     = resource_path(sound_path)
-    if os.path.exists(full_path):
-        words_for_dict[word] = pygame.mixer.Sound(full_path)
+    sound_path = os.path.join(words_sounds_dir, f"{word}.ogg")
+    if os.path.exists(resource_path(sound_path)):
+        words_for_dict[word] = SoundRef(resource_path(sound_path))
     else:
-        print(f"⚠ Звук слова «{word}» не найден — используется заглушка")
-        # Сохраняем заглушку вместо None — play() не упадёт
-        words_for_dict[word] = pygame.mixer.Sound(
-            buffer=bytes(44)   # минимальный валидный буфер
-        )
+        # Пропущенные записи логируются, ссылка None безопасно
+        # игнорируется при воспроизведении
+        logger.warning(f"Звук слова «{word}» не найден — слово будет озвучено TTS")
+        words_for_dict[word] = SoundRef(None)

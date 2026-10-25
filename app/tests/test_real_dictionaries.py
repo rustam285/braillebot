@@ -1,29 +1,17 @@
 """
 Проверки РЕАЛЬНОГО словаря приложения (dictionaries/data.py) и его
-согласованности с таблицей Брайля. Импорт dictionaries инициализирует
-pygame и загружает звуки — если pygame/аудио недоступны, тесты
-пропускаются (алгоритмические тесты см. в test_queue_builder.py).
+согласованности с таблицей Брайля. После разделения данных и аудио
+модуль импортируется headless — звуковые файлы проверяются по наличию.
 """
 
 from pathlib import Path
 
-import pytest
-
-try:
-    from dictionaries import (
-        dictations,
-        letter_code_map,
-        letters_for_dictations,
-    )
-    from recognition import BRAILLE_TABLE
-
-    HAVE_PYGAME = True
-except Exception:  # pygame не установлен либо нет аудиоустройства
-    HAVE_PYGAME = False
-
-pytestmark = pytest.mark.skipif(
-    not HAVE_PYGAME, reason="pygame/аудио недоступны — словарь не импортируется"
+from dictionaries import (
+    dictations,
+    letter_code_map,
+    letters_for_dictations,
 )
+from recognition import BRAILLE_TABLE
 
 APP_ROOT = Path(__file__).resolve().parent.parent
 

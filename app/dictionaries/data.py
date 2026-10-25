@@ -1,7 +1,11 @@
-import os
-import pygame
-pygame.init()
-pygame.mixer.init()
+"""
+dictionaries/data.py
+
+Чистые данные: соответствие букв и pin-кодов Брайля, словарь диктантов.
+Никаких импортов GUI/аудио — модуль используется тестами (headless)
+и любым фреймворком. Звуки системы: audio/sounds.py.
+"""
+
 from collections import OrderedDict
 
 # ── Маппинг букв → коды Брайля ────────────────────────────────────
@@ -51,39 +55,7 @@ dictations = OrderedDict([
 
 letters_for_dictations = list(dictations.keys())
 
-# ── Вспомогательная функция воспроизведения ───────────────────────
-def play_sound(sound):
-    """Воспроизводит pygame.mixer.Sound. Безопасно игнорирует None."""
-    if sound is not None:
-        sound.play()
-
-# ── Звуки системных сообщений ─────────────────────────────────────
-# Базовая папка считается от расположения этого файла (а не от текущей
-# рабочей директории), чтобы приложение запускалось из любого cwd
-# и работало в exe (PyInstaller распаковывает ресурсы в _MEIPASS)
-import sys as _sys
-
-def _res_base() -> str:
-    if getattr(_sys, "frozen", False):
-        return _sys._MEIPASS
-    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-_s = lambda name: pygame.mixer.Sound(os.path.join(_res_base(), "sounds", name))
-
-sounds = [
-    _s("диктант завершён.ogg"),              # 0
-    _s("наберите букву.ogg"),                # 1
-    _s("наберите слово.ogg"),                # 2
-    _s("набрать букву заново.ogg"),          # 3
-    _s("неправильно.ogg"),                   # 4
-    _s("правильно.ogg"),                     # 5
-    _s("сейчас будет диктант на букву.ogg"), # 6
-    _s("чтобы остановить программу наберите слово стоп.ogg"), # 7
-    _s("сейчас будет начальный диктант.ogg"),# 8
-    _s("введите свой код ученика.ogg"),      # 9
-]
-
-# ── Код → буква (для arduino.py и отображения) ────────────────────
+# ── Код → буква (для экрана матрицы герконов и отображения) ───────
 letter_map = {
     1:      'А', 11:     'Б', 111010: 'В',  11011:  'Г',
     11001:  'Д', 10001:  'Е', 100001: 'Ё',  11010:  'Ж',

@@ -6,7 +6,6 @@ ModeManager  — переключение между тремя режимами
 """
 
 from __future__ import annotations
-import pygame
 from .normal     import NormalMode
 from .inverted   import InvertedMode
 from .horizontal import HorizontalMode
@@ -28,9 +27,9 @@ class InputHandler:
         self.pin: int       = 0
         self._pressed: set  = set()
 
-    def press(self, key: int, key_map: dict) -> int | None:
+    def press(self, key: str, key_map: dict) -> int | None:
         """
-        Обрабатывает нажатие клавиши.
+        Обрабатывает нажатие клавиши (нейтральное имя, см. base.py).
         Возвращает circle_index если клавиша брайлевская, иначе None.
         """
         if key in key_map and key not in self._pressed:
