@@ -4,7 +4,8 @@
 # иначе pip попытается собирать их из исходников (нужен компилятор).
 
 # GUI: Qt для Python + Material-тема
-PySide6==6.8.2.1
+# (имя пакета в канонической строчной форме PEP 503 — pyside6 == PySide6)
+pyside6==6.8.2.1
 qt-material==2.17
 
 # Аудио: чтение .ogg (libsndfile) и вывод (PortAudio)
