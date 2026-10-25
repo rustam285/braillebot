@@ -60,8 +60,10 @@ class TrainerPage(QWidget):
         header = QHBoxLayout()
         back = QPushButton("← В меню")
         back.setObjectName("backButton")
+        # Без табуляционного фокуса: пробел в тренажёре переключает режим
+        # свободный/диктант и не должен случайно нажимать эту кнопку
+        back.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         back.clicked.connect(lambda: self._navigate("menu"))
-        back.setAutoDefault(False)
         header.addWidget(back)
         header.addStretch(1)
 

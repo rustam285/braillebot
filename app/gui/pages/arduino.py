@@ -35,7 +35,8 @@ class ArduinoPage(QWidget):
         header = QHBoxLayout()
         back = QPushButton("← В меню")
         back.setObjectName("backButton")
-        back.setAutoDefault(False)
+        # Мышь для преподавателя; из клавиатурного потока ученика исключена
+        back.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         back.clicked.connect(lambda: self._navigate("menu"))
         header.addWidget(back)
         header.addStretch(1)

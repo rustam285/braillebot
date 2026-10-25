@@ -55,20 +55,30 @@ def main() -> int:
     w.navigate("menu")
     check("возврат в меню", w.stack.currentWidget() is w.menu_page)
 
+    # 1b. Enter активирует сфокусированную кнопку меню (регрессия:
+    #     в Qt Enter без default-кнопки ничего не делал — отчёт пользователя)
+    from PySide6.QtWidgets import QPushButton
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    KP = Qt.KeyboardModifier.KeypadModifier
+    buttons = w.menu_page.findChildren(QPushButton)
+    buttons[0].setFocus()
+    w.menu_page.keyPressEvent(QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Return,
+        Qt.KeyboardModifier.NoModifier, "\r"))
+    check("Enter на кнопке 1 открывает матрицу",
+          w.stack.currentWidget() is w.arduino_page)
+    w.navigate("menu")
+
     # 2. Свободный набор: буква Б = точки 1+2 (kp_7 + kp_4)
     tp = w.trainer_page
     w.navigate("trainer", mode="free")
-    from PySide6.QtCore import QEvent, Qt
-    from gui.keys import neutral_name
-    KP = Qt.KeyboardModifier.KeypadModifier
     for key, text in [(Qt.Key.Key_7, "7"), (Qt.Key.Key_4, "4")]:
-        ev = QKeyEvent = __import__("PySide6.QtGui", fromlist=["QKeyEvent"]).QKeyEvent(
-            QEvent.Type.KeyPress, key, KP, text)
+        ev = QKeyEvent(QEvent.Type.KeyPress, key, KP, text)
         tp.keyPressEvent(ev)
     check("pin точек 1+2 = 11 (Б)", tp.input.pin == 11)
     # добавляем букву (kp_plus) и проверяем слово
-    ev = __import__("PySide6.QtGui", fromlist=["QKeyEvent"]).QKeyEvent(
-        QEvent.Type.KeyPress, Qt.Key.Key_Plus, KP, "+")
+    ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Plus, KP, "+")
     tp.keyPressEvent(ev)
     check("буква добавлена в слово", tp.word_text().upper() == "Б")
 

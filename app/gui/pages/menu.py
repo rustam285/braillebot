@@ -68,7 +68,7 @@ class MenuPage(QWidget):
         layout.addStretch(1)
 
         hint = QLabel(
-            "Tab — переход по кнопкам  |  Enter — выбор  |  Alt+1…4 — быстрый выбор"
+            "Tab — переход по кнопкам  |  Пробел или Enter — выбор  |  Alt+1…4 — быстрый выбор"
         )
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hint.setObjectName("menuHint")
@@ -76,6 +76,17 @@ class MenuPage(QWidget):
         hf.setPointSizeF(9 * config.FONT_SCALE)
         hint.setFont(hf)
         layout.addWidget(hint)
+
+    def keyPressEvent(self, event):
+        # QPushButton в Qt нажимается пробелом; Enter зарезервирован для
+        # default-кнопки, которой в меню нет — активируем сфокусированную
+        # сами, иначе клавиша «Enter» ничего не делает (ошибка UX)
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            focused = self.focusWidget()
+            if isinstance(focused, QPushButton):
+                focused.click()
+                return
+        super().keyPressEvent(event)
 
     def _open_vk(self):
         from PySide6.QtGui import QDesktopServices, QUrl

@@ -13,8 +13,8 @@ rem           запускает сервер на порту 5433 и прове
 rem         - иначе предлагает инициализацию установленного PostgreSQL
 rem           схемой db\schema.sql или работу с облаком Supabase;
 rem    5. Проверяет соединение с базой данных;
-rem    6. Запускает выбранный сервис: приложение / VK-бот /
-rem       админ-панель / автотесты.
+rem    6. Запускает выбранный сервис или всю систему сразу
+rem       (приложение / VK-бот / админ-панель / автотесты).
 rem
 rem  Скрипт лежит в корне релиза рядом с папками app, vk_bot и db.
 rem ============================================================================
@@ -265,21 +265,30 @@ echo   Что запустить?
 echo     1 - приложение-тренажер, рабочее место ученика
 echo     2 - VK-бот для преподавателя, нужен интернет
 echo     3 - админ-панель: список учеников, удаление записей
-echo     4 - автотесты, 140 проверок
-echo     5 - выход
+echo     4 - запустить ВСЮ СИСТЕМУ: тренажер + VK-бот + админ-панель
+echo     5 - автотесты, 197 проверок
+echo     6 - выход
 echo ============================================================================
-choice /c 12345 /n /m "Выберите 1-5: "
-if errorlevel 5 goto :ok
-if errorlevel 4 (
+choice /c 123456 /n /m "Выберите 1-6: "
+if errorlevel 6 goto :ok
+if errorlevel 5 (
     "%VPY%" -m pytest app\tests -q
     echo.
     pause
     goto :menu
 )
+if errorlevel 4 (
+    echo   Запуск всей системы: тренажер, VK-бот и админ-панель.
+    echo   Откроются три окна. Для остановки закройте их.
+    start "Braille Bot — ученик" cmd /k "cd /d app && ..\.venv\Scripts\python.exe main.py"
+    start "VK-бот Braille" cmd /k "cd /d vk_bot && ..\.venv\Scripts\python.exe vk_dictation_bot.py"
+    start "Админ-панель Braille" cmd /k "cd /d app && ..\.venv\Scripts\python.exe main.py --mode admin"
+    goto :menu
+)
 if errorlevel 3 (
     echo   Запуск админ-панели. Для остановки закройте окно.
     echo   Управление: стрелки и мышь, F5 — обновить, Delete — удалить ученика.
-    start "Админ-панель Braille" cmd /k "cd /d app && ..\.venv\Scripts\python.exe main.py --admin"
+    start "Админ-панель Braille" cmd /k "cd /d app && ..\.venv\Scripts\python.exe main.py --mode admin"
     goto :menu
 )
 if errorlevel 2 (
