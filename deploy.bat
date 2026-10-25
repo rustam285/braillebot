@@ -278,8 +278,8 @@ if errorlevel 4 (
 )
 if errorlevel 3 (
     echo   Запуск админ-панели. Для остановки закройте окно.
-    echo   Управление: подсказки команд выводятся в самой панели.
-    start "Админ-панель Braille" cmd /k "cd /d app && ..\.venv\Scripts\python.exe -m admin.panel"
+    echo   Управление: стрелки и мышь, F5 — обновить, Delete — удалить ученика.
+    start "Админ-панель Braille" cmd /k "cd /d app && ..\.venv\Scripts\python.exe main.py --admin"
     goto :menu
 )
 if errorlevel 2 (
@@ -287,7 +287,7 @@ if errorlevel 2 (
     start "VK-бот Braille" cmd /k "cd /d vk_bot && ..\.venv\Scripts\python.exe vk_dictation_bot.py"
     goto :menu
 )
-echo   Запуск приложения. Для выхода из приложения нажмите Esc / закройте окно.
+echo   Запуск приложения. Выход: кнопка "В меню" и крестик окна.
 start "Braille Bot — ученик" cmd /k "cd /d app && ..\.venv\Scripts\python.exe main.py"
 goto :menu
 

@@ -2,16 +2,29 @@
 """
 BrailleBot.spec
 
-Конфигурация PyInstaller для сборки Braille Bot в .exe файл.
+Конфигурация PyInstaller для сборки Braille Bot (GUI на PySide6).
 
 Использование:
     pyinstaller BrailleBot.spec
 
 Результат:
-    dist/BrailleBot.exe
+    dist/BrailleBot/BrailleBot.exe   (режим onedir — все библиотеки
+    лежат рядом с exe и не распаковываются в temp при каждом старте,
+    что заметно быстрее на школьных HDD)
+
+Важно:
+- .env сюда добавлять нельзя — пароль БД окажется внутри
+  распространяемой папки (конфиг кладётся рядом с exe);
+- переходы между экранами внутрипроцессные (QStackedWidget), поэтому
+  все кнопки меню работают и в exe (раньше subprocess-маршрутизация
+  в exe запускала копию главного меню — дефект Д-13).
 """
 
-block_cipher = None
+from PyInstaller.utils.hooks import collect_data_files
+
+# qt-material хранит темы (.xml) и шаблоны как данные пакета —
+# PyInstaller их не находит автоматически
+qt_material_datas = collect_data_files('qt_material')
 
 a = Analysis(
     ['main.py'],
@@ -21,13 +34,7 @@ a = Analysis(
         # Ресурсы приложения
         ('images', 'images'),
         ('sounds', 'sounds'),
-
-        # Документация.
-        # ВАЖНО: .env сюда добавлять нельзя — пароль БД окажется
-        # внутри распространяемого exe (конфиг кладётся рядом с exe)
-        ('README.md', '.'),
-        ('INSTALL.md', '.'),
-    ],
+    ] + qt_material_datas,
     hiddenimports=[
         # TTS
         'pyttsx3',
@@ -44,10 +51,12 @@ a = Analysis(
         'serial.tools',
         'serial.tools.list_ports',
 
-        # Pygame
-        'pygame',
-        'pygame.mixer',
-        'pygame.font',
+        # GUI / Material-тема
+        'qt_material',
+
+        # Аудио (PortAudio/libsndfile подтягиваются хуками hooks-contrib)
+        'sounddevice',
+        'soundfile',
 
         # Другое
         'dotenv',
@@ -57,43 +66,51 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
-        # Исключаем ненужные модули для уменьшения размера
+        # Тяжёлые и не используемые пакеты.
+        # ВНИМАНИЕ: numpy исключать нельзя — soundfile возвращает массивы numpy
         'matplotlib',
-        'numpy',
         'pandas',
         'scipy',
         'IPython',
         'notebook',
+        'tkinter',
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
-    cipher=block_cipher,
+    cipher=None,
     noarchive=False,
 )
 
-# Собираем все в один архив
-pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+pyz = PYZ(a.pure)
 
-# Создаем исполняемый файл
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.zipfiles,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='BrailleBot',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,  # Сжатие UPX (если установлен)
+    upx=True,
     upx_exclude=[],
-    runtime_tmpdir=None,
     console=False,  # GUI приложение без консоли
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon='icon.ico'  # Укажите путь к иконке (если есть)
+    icon='icon.ico',
+)
+
+# onedir: библиотеки и данные рядом с exe (быстрый старт, без распаковки в temp)
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    name='BrailleBot',
 )

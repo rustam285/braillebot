@@ -60,7 +60,11 @@ class MainWindow(QMainWindow):
         elif name == "trainer":
             mode = kwargs.get("mode", "free")
             self.stack.setCurrentWidget(self.trainer_page)
+            self.trainer_page._apply_mode(mode)
             self.trainer_page.setFocus()
+        elif name == "arduino":
+            self.stack.setCurrentWidget(self.arduino_page)
+            self.arduino_page.setFocus()
         elif name == "admin":
             self.open_admin()
         else:
