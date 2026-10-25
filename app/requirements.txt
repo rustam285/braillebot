@@ -3,8 +3,15 @@
 # Важно: выбраны версии с готовыми wheel для Python 3.10-3.13,
 # иначе pip попытается собирать их из исходников (нужен компилятор).
 
+# GUI: Qt для Python + Material-тема
+PySide6==6.8.2.1
+qt-material==2.17
+
+# Аудио: чтение .ogg (libsndfile) и вывод (PortAudio)
+sounddevice==0.5.6
+soundfile==0.14.0
+
 # Основные библиотеки
-pygame==2.6.1
 psycopg2-binary==2.9.10
 python-dotenv==1.0.1
 pyserial==3.5

@@ -6,7 +6,7 @@ config.py
 
 Использование:
     from config import config
-    screen = pygame.display.set_mode((config.WINDOW_WIDTH, config.WINDOW_HEIGHT))
+    window.resize(int(screen_w * config.WINDOW_WIDTH_RATIO), ...)
 """
 
 import os
@@ -22,11 +22,19 @@ class AppConfig:
     """Основные настройки приложения"""
 
     # ═══════════════════════════════════════════════════════════
+    # GUI (PySide6 + Material)
+    # ═══════════════════════════════════════════════════════════
+    # Материальная тема: light_blue | dark_teal | system (без qt-material,
+    # системная Qt — запасной вариант для очень слабых ПК)
+    THEME: str = os.getenv("THEME", "light_blue")
+    # Множитель размера шрифта для слабовидящих (1.0 — стандарт)
+    FONT_SCALE: float = float(os.getenv("FONT_SCALE", "1.0"))
+
+    # ═══════════════════════════════════════════════════════════
     # Окно приложения
     # ═══════════════════════════════════════════════════════════
     WINDOW_WIDTH_RATIO: float = 0.75      # 75% от ширины экрана
     WINDOW_HEIGHT_RATIO: float = 0.8      # 80% от высоты экрана
-    FPS: int = 60                         # Кадров в секунду (было 120)
 
     # ═══════════════════════════════════════════════════════════
     # Цвета (RGB)
@@ -160,10 +168,6 @@ def validate_config() -> bool:
     # Проверка DATABASE_URL
     if not config.DATABASE_URL:
         errors.append("DATABASE_URL не задан в .env файле")
-
-    # Проверка FPS
-    if config.FPS <= 0 or config.FPS > 240:
-        errors.append(f"FPS должен быть в диапазоне 1-240, получено: {config.FPS}")
 
     # Проверка пула соединений
     if config.DB_POOL_MIN_CONN < 1:

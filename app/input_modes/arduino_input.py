@@ -2,8 +2,7 @@
 input_modes/arduino_input.py
 
 Чтение сигнала с Arduino и преобразование в pin-код.
-Отображение (pygame-окно) остаётся в arduino.py — здесь только
-hardware-интерфейс.
+Отображение — gui/pages/arduino.py, здесь только hardware-интерфейс.
 """
 
 from __future__ import annotations

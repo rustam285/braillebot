@@ -1,0 +1,75 @@
+"""
+gui/main_window.py
+
+Главное окно: QStackedWidget со страницами и внутрипроцессная
+навигация. Замена core/router.py: переходы между экранами работают
+внутри одного процесса (и одной сборки exe) — закрывает дефект Д-13,
+когда в frozen-exe кнопки меню перезапускали приложение.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtWidgets import QMainWindow, QStackedWidget
+
+from config import config
+from core.logger import setup_logger
+from .pages import MenuPage, TrainerPage, ArduinoPage
+from .admin_panel import AdminPanel
+
+logger = setup_logger(__name__)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, mode: str = "menu", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Брайль Бот — тренажёр шрифта Брайля")
+        self._admin_window: AdminPanel | None = None
+
+        # Окно — доли рабочего стола (как в pygame-версии тренажёра)
+        screen = self.screen() or self.window().screen()
+        if screen is not None:
+            g = screen.availableGeometry()
+            self.resize(
+                int(g.width() * config.WINDOW_WIDTH_RATIO),
+                int(g.height() * config.WINDOW_HEIGHT_RATIO),
+            )
+        self.setMinimumSize(800, 600)
+
+        self.stack = QStackedWidget()
+        self.setCentralWidget(self.stack)
+
+        self.menu_page    = MenuPage(self.navigate)
+        self.trainer_page = TrainerPage(self.navigate)
+        self.arduino_page = ArduinoPage(self.navigate)
+
+        for page in (self.menu_page, self.trainer_page, self.arduino_page):
+            self.stack.addWidget(page)
+
+        # Стартовая страница (main.py --mode free/dictation/menu)
+        if mode in ("free", "dictation"):
+            self.navigate("trainer", mode=mode)
+        else:
+            self.stack.setCurrentWidget(self.menu_page)
+
+    # ── Навигация ─────────────────────────────────────────────────
+    def navigate(self, name: str, **kwargs):
+        """Внутрипроцессный переход между экранами."""
+        if name == "menu":
+            self.stack.setCurrentWidget(self.menu_page)
+            self.menu_page.setFocus()
+        elif name == "trainer":
+            mode = kwargs.get("mode", "free")
+            self.stack.setCurrentWidget(self.trainer_page)
+            self.trainer_page.setFocus()
+        elif name == "admin":
+            self.open_admin()
+        else:
+            logger.warning(f"Неизвестный экран: {name!r}")
+
+    def open_admin(self):
+        """Админ-панель — отдельное окно преподавателя."""
+        if self._admin_window is None:
+            self._admin_window = AdminPanel()
+        self._admin_window.show()
+        self._admin_window.raise_()
+        self._admin_window.activateWindow()

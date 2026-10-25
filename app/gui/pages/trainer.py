@@ -1,0 +1,308 @@
+"""
+gui/pages/trainer.py
+
+Тренажёр: свободный набор и диктанты. Порт BrailleAppAdaptive.py:
+та же клавиатурная state-machine (Tab/Space, три раскладки, контрольные
+клавиши), но на Qt-событиях; блокирующие паузы заменены QTimer.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QHBoxLayout, QLabel, QLineEdit, QPushButton, QStackedLayout,
+    QVBoxLayout, QWidget,
+)
+
+from audio import play_sound, stop_all
+from audio.sounds import sounds, S
+from input_modes import InputHandler, ModeManager
+from dictation import DictationModule
+from recognition.braille_table import pin_to_char
+from resources import letters, images, words_for_dict, all_words
+from database import StudentDB
+from speech.tts import TTSWorker
+from core.session import session
+from config import config
+from ..keys import neutral_name
+from ..widgets import BrailleDotsWidget, WordView
+
+
+class TrainerPage(QWidget):
+    """Один экран на оба режима: свободный набор и диктант."""
+
+    def __init__(self, navigate, parent=None, mode: str = "free"):
+        super().__init__(parent)
+        self._navigate = navigate
+
+        self.tts    = TTSWorker()
+        self.db     = StudentDB()
+        self.input  = InputHandler()
+        self.modes  = ModeManager(self.tts)
+
+        self.dictation_module: DictationModule | None = None
+        self.waiting_for_student_id = False
+        self.typed_id = ""
+
+        # QTimer-планировщик для диктанта: окно не замирает (AUDIT 3.7)
+        self._scheduler = lambda delay_ms, fn: QTimer.singleShot(delay_ms, fn)
+
+        self._build_ui()
+        self._apply_mode(mode)
+
+    # ── UI ────────────────────────────────────────────────────────
+    def _build_ui(self):
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(24, 16, 24, 12)
+
+        # Шапка: назад + режим
+        header = QHBoxLayout()
+        back = QPushButton("← В меню")
+        back.setObjectName("backButton")
+        back.clicked.connect(lambda: self._navigate("menu"))
+        back.setAutoDefault(False)
+        header.addWidget(back)
+        header.addStretch(1)
+
+        self.mode_label = QLabel()
+        self.mode_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header.addWidget(self.mode_label, 1)
+        header.addStretch(1)
+        outer.addLayout(header)
+
+        # Две внутренние «страницы»: основная и ввод кода ученика
+        self.stack = QStackedLayout()
+        outer.addLayout(self.stack, 1)
+
+        # — Основная: слово сверху, точки по центру ————————
+        main = QWidget()
+        main_layout = QVBoxLayout(main)
+        main_layout.setContentsMargins(0, 12, 0, 0)
+
+        self.word_view = WordView()
+        self.word_view.set_image_paths(images)
+        main_layout.addWidget(self.word_view, 1)
+
+        self.dots = BrailleDotsWidget()
+        self.dots.setMaximumWidth(420)
+        main_layout.addWidget(self.dots, 3, Qt.AlignmentFlag.AlignCenter)
+
+        self.hint_label = QLabel()
+        self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint_label.setObjectName("hintLabel")
+        self.hint_label.setWordWrap(True)
+        main_layout.addWidget(self.hint_label)
+
+        self.stack.addWidget(main)
+
+        # — Ввод кода ученика —————————————————————————————
+        id_page = QWidget()
+        id_layout = QVBoxLayout(id_page)
+        id_layout.addStretch(2)
+        prompt = QLabel("Введите код ученика:")
+        prompt.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        prompt.setObjectName("promptLabel")
+        pf = QFont()
+        pf.setPointSizeF(16 * config.FONT_SCALE)
+        pf.setBold(True)
+        prompt.setFont(pf)
+        id_layout.addWidget(prompt)
+
+        self.id_edit = QLineEdit()
+        self.id_edit.setPlaceholderText("код ученика")
+        self.id_edit.setMinimumHeight(56)
+        ef = QFont()
+        ef.setPointSizeF(14 * config.FONT_SCALE)
+        self.id_edit.setFont(ef)
+        self.id_edit.setAccessibleName("Код ученика")
+        self.id_edit.returnPressed.connect(self._confirm_student_id)
+        id_layout.addWidget(self.id_edit, 1)
+        id_layout.addStretch(3)
+        self.stack.addWidget(id_page)
+
+        self._update_mode_label()
+        self._update_hint()
+
+        # Мелкий шрифт подсказок
+        hf = QFont()
+        hf.setPointSizeF(9 * config.FONT_SCALE)
+        self.hint_label.setFont(hf)
+
+    # ── Режимы ────────────────────────────────────────────────────
+    def _apply_mode(self, mode: str):
+        if mode == "dictation":
+            self._enter_dictation_mode()
+        else:
+            self._enter_free_mode()
+
+    def _enter_dictation_mode(self):
+        session.mode = "dictation"
+        self.waiting_for_student_id = True
+        self.typed_id = ""
+        self.id_edit.clear()
+        self.stack.setCurrentIndex(1)
+        self.id_edit.setFocus()
+        play_sound(sounds[S.STOP_HINT])
+        self._scheduler(4000, lambda: play_sound(sounds[S.ENTER_CODE]))
+        self._update_mode_label()
+
+    def _enter_free_mode(self):
+        session.mode = "free"
+        self.dictation_module = None
+        session.student_id = None
+        self.waiting_for_student_id = False
+        self.stack.setCurrentIndex(0)
+        self.clear_view()
+        self._update_mode_label()
+
+    def _switch_mode(self):
+        if session.mode == "free":
+            self._enter_dictation_mode()
+        else:
+            self._enter_free_mode()
+
+    def _update_mode_label(self):
+        if self.waiting_for_student_id:
+            self.mode_label.setText("Диктант — вход ученика")
+        elif session.mode == "dictation":
+            who = f" · {session.student_id}" if session.student_id else ""
+            self.mode_label.setText(f"Режим диктанта{who}")
+        else:
+            self.mode_label.setText("Свободный набор")
+
+    def _update_hint(self):
+        if self.modes.name == "horizontal":
+            self.hint_label.setText(
+                "Enter — добавить букву  |  Backspace — удалить  |  Esc — сбросить точки\n"
+                "G — прослушать букву  |  H — прослушать слово  |  Tab — сменить раскладку  |  - (numpad) — отправить слово"
+            )
+        else:
+            self.hint_label.setText(
+                "Numpad + — добавить букву  |  Backspace — удалить  |  Esc — сбросить точки\n"
+                "Numpad Enter — прослушать букву  |  Numpad . — прослушать слово  |  Numpad − — отправить слово  |  Tab — раскладка"
+            )
+
+    # ── View-протокол диктанта + очистка ──────────────────────────
+    def clear_view(self):
+        self.word_view.clear()
+        self.input.reset()
+        self.dots.clear_dots()
+
+    # ── Ученик ────────────────────────────────────────────────────
+    def _confirm_student_id(self):
+        code = self.id_edit.text().strip()
+        if not code:
+            return
+        session.student_id = code
+        self.waiting_for_student_id = False
+        self.stack.setCurrentIndex(0)
+        self.db.ensure_student(code)
+        self.dictation_module = DictationModule(
+            code, self.db, view=self, scheduler=self._scheduler
+        )
+        self.dictation_module.next_letter()
+        self._update_mode_label()
+
+    # ── Операции со словом (порт reading/free_mode.py) ────────────
+    def _add_letter(self, pin: int):
+        if pin not in letters:
+            return
+        letters[pin].play_sound()
+        self.word_view.append_letter(pin, pin_to_char(pin))
+
+    def _preview_letter(self, pin: int):
+        if pin == 0:
+            self.tts.say("Точки не выбраны")
+        elif pin in letters:
+            letters[pin].play_sound()
+        else:
+            self.tts.say("Неизвестная комбинация")
+
+    def _speak_word(self):
+        text = self.word_text()
+        if not text:
+            self.tts.say("Слово пустое")
+        elif text.lower() in all_words:
+            play_sound(words_for_dict[text.lower()])
+        else:
+            self.tts.say(text)
+
+    def word_text(self) -> str:
+        return self.word_view.text()
+
+    def _submit_word(self):
+        if session.mode == "free":
+            self._speak_word()
+        elif self.dictation_module is not None:
+            self.dictation_module.check_word(self.word_text().strip().lower())
+            self.clear_view()
+
+    # ── Клавиатура ────────────────────────────────────────────────
+    def keyPressEvent(self, event):
+        if event.isAutoRepeat():
+            event.ignore()
+            return
+
+        name = neutral_name(event)
+
+        # Tab — смена раскладки (не во время ввода кода)
+        if name == "tab" and not self.waiting_for_student_id:
+            self.modes.cycle()
+            session.input_mode = self.modes.name
+            self.input.reset()
+            self.dots.clear_dots()
+            self._update_hint()
+            return
+
+        # Пробел — смена режима свободный/диктант
+        if name == "space" and not self.waiting_for_student_id:
+            self._switch_mode()
+            return
+
+        if self.waiting_for_student_id:
+            return    # всё остальное вводится в QLineEdit
+
+        # Брайлевские точки
+        idx = self.input.press(name, self.modes.key_map)
+        if idx is not None:
+            self.dots.highlight(idx)
+            return
+
+        # Управляющие клавиши (как в BrailleAppAdaptive._on_keydown)
+        is_hz = self.modes.name == "horizontal"
+        if is_hz:
+            if name == "enter":
+                self._add_letter(self.input.pin); self.input.reset()
+            elif name == "backspace":
+                self.word_view.pop_letter()
+            elif name == "escape":
+                self.input.reset(); self.dots.clear_dots()
+            elif name == "g":
+                self._preview_letter(self.input.pin)
+            elif name == "h":
+                self._speak_word()
+            elif name == "kp_minus":
+                self._submit_word()
+        else:
+            if name == "kp_enter":
+                self._preview_letter(self.input.pin)
+            elif name == "kp_plus":
+                self._add_letter(self.input.pin); self.input.reset()
+            elif name == "kp_period":
+                self._speak_word()
+            elif name == "kp_minus":
+                self._submit_word()
+            elif name == "kp_0":
+                self.clear_view()
+            elif name == "backspace":
+                self.word_view.pop_letter()
+            elif name == "escape":
+                self.input.reset(); self.dots.clear_dots()
+
+    # ── Жизненный цикл страницы ───────────────────────────────────
+    def hideEvent(self, event):
+        # Уход с экрана глушит очередь звуков, чтобы диктант не звучал
+        # из другого раздела меню
+        stop_all()
+        super().hideEvent(event)
