@@ -176,3 +176,21 @@ class TestStopAndFinish:
         assert "завершён" in alog[-1].path
         # каждый диктант из словаря сохранён в БД, порядок педагогический
         assert [s["dictation_name"] for s in db.saved] == letters_for_dictations
+
+
+class TestShutdown:
+    """QA T-07: уход со страницы отменяет будущие шаги диктанта."""
+
+    def test_shutdown_cancels_pending_sounds(self, dictation):
+        mod, sched, _, _, alog = dictation
+        mod.next_letter()           # объявление прозвучало, шаги слов запланированы
+        assert alog and sched.steps
+        mod.shutdown()              # уход со страницы тренажёра
+        sched.run_all()             # уже повисшие таймеры всё же сработали
+        assert len(alog) == 1       # ни один звук диктанта больше не прозвучал
+
+    def test_no_new_steps_after_shutdown(self, dictation):
+        mod, sched, _, _, _ = dictation
+        mod.shutdown()
+        mod.next_letter()
+        assert sched.steps == []

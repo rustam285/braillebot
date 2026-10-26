@@ -36,7 +36,18 @@ class DictationModule:
         self.student_id  = student_id
         self.db          = db
         self.view        = view
-        self._schedule   = scheduler or _inline_schedule
+        self._alive = True    # False после shutdown(): коллбеки не выполняются
+        base_scheduler = scheduler or _inline_schedule
+
+        def _wrapped_schedule(delay_ms: int, fn):
+            if not self._alive:
+                return
+            def _run():
+                if self._alive:
+                    fn()
+            base_scheduler(delay_ms, _run)
+
+        self._schedule = _wrapped_schedule
         self.today       = datetime.date.today().strftime("%Y-%m-%d")  # ISO: корректная сортировка и единый формат с БД
         self.tts         = TTSWorker()
 
@@ -127,6 +138,10 @@ class DictationModule:
         self.current_word      = None
         self._current_result   = None
         self.word_queue        = None
+
+    def shutdown(self):
+        """Отменяет будущие шаги диктанта (вызывается при уходе со страницы)."""
+        self._alive = False
 
     def next_word(self):
         if self.word_queue is None:

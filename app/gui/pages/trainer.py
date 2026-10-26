@@ -55,6 +55,14 @@ class TrainerPage(QWidget):
         # QTimer-планировщик для диктанта: окно не замирает (AUDIT 3.7)
         self._scheduler = lambda delay_ms, fn: QTimer.singleShot(delay_ms, fn)
 
+        # Отменяемый таймер подсказки «введите свой код» (раньше — singleShot,
+        # который продолжал звучать после ухода со страницы)
+        self._hint_timer = QTimer(self)
+        self._hint_timer.setSingleShot(True)
+        self._hint_timer.timeout.connect(
+            lambda: play_sound(sounds[S.ENTER_CODE])
+        )
+
         self._build_ui()
         self._apply_mode(mode)
 
@@ -163,11 +171,13 @@ class TrainerPage(QWidget):
         self.stack.setCurrentIndex(1)
         self.id_edit.setFocus()
         play_sound(sounds[S.STOP_HINT])
-        self._scheduler(4000, lambda: play_sound(sounds[S.ENTER_CODE]))
+        self._hint_timer.start(4000)
         self._update_mode_label()
 
     def _enter_free_mode(self):
         session.mode = "free"
+        if self.dictation_module is not None:
+            self.dictation_module.shutdown()
         self.dictation_module = None
         session.student_id = None
         self.waiting_for_student_id = False
@@ -344,7 +354,12 @@ class TrainerPage(QWidget):
 
     # ── Жизненный цикл страницы ───────────────────────────────────
     def hideEvent(self, event):
-        # Уход с экрана глушит очередь звуков, чтобы диктант не звучал
-        # из другого раздела меню
-        stop_all()
+        # Уход с экрана глушит очередь звуков и отменяет будущие шаги
+        # диктанта. Спонтанные Hide (сворачивание окна) НЕ глушат диктант:
+        # shutdown() необратим, молча убивать диктант сворачиванием нельзя
+        if not event.spontaneous():
+            if self.dictation_module is not None:
+                self.dictation_module.shutdown()
+            self._hint_timer.stop()
+            stop_all()
         super().hideEvent(event)
