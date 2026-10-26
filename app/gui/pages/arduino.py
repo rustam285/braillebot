@@ -99,7 +99,11 @@ class ArduinoPage(QWidget):
         if result is None:
             return
         pin, letter = result
-        self.dots.set_pattern(format(pin, "b").zfill(6))
+        # pin — десятичная запись битов (точка N -> 10^(N-1)); в строке
+        # str(pin) слева оказывается СТАРШИЙ разряд (точка 6), а виджет
+        # ждёт индекс 0 = точка 1 (BRAILLE_DOT_POSITIONS[0] — «Точка 1»),
+        # поэтому строку разворачиваем
+        self.dots.set_pattern(str(pin).zfill(6)[::-1])
         if letter != "?":
             if pin in letters:
                 play_sound(letters[pin].sound)
