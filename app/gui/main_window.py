@@ -39,7 +39,12 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.stack)
 
         self.menu_page    = MenuPage(self.navigate)
-        self.trainer_page = TrainerPage(self.navigate)
+        # Режим применяем один раз — в конструкторе страницы; повторный
+        # navigate(...) проигрывал приветствие диктанта дважды
+        self.trainer_page = TrainerPage(
+            self.navigate,
+            mode=mode if mode in ("free", "dictation") else "free",
+        )
         self.arduino_page = ArduinoPage(self.navigate)
 
         for page in (self.menu_page, self.trainer_page, self.arduino_page):
@@ -47,7 +52,8 @@ class MainWindow(QMainWindow):
 
         # Стартовая страница (main.py --mode free/dictation/menu)
         if mode in ("free", "dictation"):
-            self.navigate("trainer", mode=mode)
+            self.stack.setCurrentWidget(self.trainer_page)
+            self.trainer_page.setFocus()
         else:
             self.stack.setCurrentWidget(self.menu_page)
 
