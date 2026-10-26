@@ -87,7 +87,12 @@ def init_pool(attempts: int = 3, delay_s: int = 5):
             _pool = psycopg2.pool.SimpleConnectionPool(
                 minconn=1, maxconn=5,
                 dsn=DB_URL,
-                connect_timeout=10
+                connect_timeout=10,
+                options="-c statement_timeout=10000",   # зависший запрос отваливается сам
+                keepalives=1,
+                keepalives_idle=30,        # клиент заметит «тихий» обрыв сети ~за минуту
+                keepalives_interval=10,
+                keepalives_count=3,
             )
             log.info("Пул соединений с БД создан")
             return

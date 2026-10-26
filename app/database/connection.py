@@ -47,6 +47,11 @@ def _init_pool() -> pool.SimpleConnectionPool:
             maxconn=config.DB_POOL_MAX_CONN,
             dsn=config.DATABASE_URL,
             connect_timeout=config.DB_CONNECT_TIMEOUT,
+            options="-c statement_timeout=10000",   # зависший запрос отваливается сам
+            keepalives=1,
+            keepalives_idle=30,        # клиент заметит «тихий» обрыв сети ~за минуту
+            keepalives_interval=10,
+            keepalives_count=3,
         )
         # [OK] вместо эмодзи: в консолях cp866/cp1251 и в exe без консоли
         # эмодзи роняет StreamHandler (дефект Д-9)
@@ -84,6 +89,11 @@ def _init_dict_pool() -> pool.SimpleConnectionPool:
             maxconn=config.DB_POOL_MAX_CONN,
             dsn=config.DATABASE_URL,
             connect_timeout=config.DB_CONNECT_TIMEOUT,
+            options="-c statement_timeout=10000",   # зависший запрос отваливается сам
+            keepalives=1,
+            keepalives_idle=30,        # клиент заметит «тихий» обрыв сети ~за минуту
+            keepalives_interval=10,
+            keepalives_count=3,
             cursor_factory=psycopg2.extras.DictCursor,
         )
         logger.info("[OK] Пул DictCursor соединений успешно создан")
