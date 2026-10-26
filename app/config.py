@@ -17,6 +17,23 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+def _env_int(name: str, default: int) -> int:
+    """os.getenv даёт "" для определённой, но пустой переменной — не валимся."""
+    raw = (os.getenv(name) or "").strip()
+    try:
+        return int(raw) if raw else default
+    except ValueError:
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = (os.getenv(name) or "").strip()
+    try:
+        return float(raw) if raw else default
+    except ValueError:
+        return default
+
+
 @dataclass
 class AppConfig:
     """Основные настройки приложения"""
@@ -30,7 +47,7 @@ class AppConfig:
     # запасной вариант для очень слабых ПК)
     THEME: str = os.getenv("THEME", "high_contrast")
     # Множитель размера шрифта для слабовидящих (1.0 — стандарт)
-    FONT_SCALE: float = float(os.getenv("FONT_SCALE", "1.0"))
+    FONT_SCALE: float = _env_float("FONT_SCALE", 1.0)
 
     # ═══════════════════════════════════════════════════════════
     # Окно приложения
@@ -77,7 +94,7 @@ class AppConfig:
     # ═══════════════════════════════════════════════════════════
     # Arduino
     # ═══════════════════════════════════════════════════════════
-    ARDUINO_BAUD_RATE: int = int(os.getenv("ARDUINO_BAUD_RATE", "9600"))
+    ARDUINO_BAUD_RATE: int = _env_int("ARDUINO_BAUD_RATE", 9600)
     ARDUINO_TIMEOUT: float = 0.1
     ARDUINO_DEFAULT_PORT: str = os.getenv("ARDUINO_PORT", "COM3")
 
@@ -87,8 +104,8 @@ class AppConfig:
     DATABASE_URL: str = os.getenv("DATABASE_URL", "")
     # Для одной школы (десятки учеников) достаточно 2/5 соединений:
     # пулеры (Supabase) считают каждый коннект, 20 на клиент — расточительно
-    DB_POOL_MIN_CONN: int = int(os.getenv("DB_POOL_MIN_CONN", "2"))
-    DB_POOL_MAX_CONN: int = int(os.getenv("DB_POOL_MAX_CONN", "5"))
+    DB_POOL_MIN_CONN: int = _env_int("DB_POOL_MIN_CONN", 2)
+    DB_POOL_MAX_CONN: int = _env_int("DB_POOL_MAX_CONN", 5)
     DB_CONNECT_TIMEOUT: int = 5  # Уменьшено для более быстрого таймаута
 
     # ═══════════════════════════════════════════════════════════
