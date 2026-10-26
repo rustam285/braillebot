@@ -71,9 +71,18 @@ def _load(path: str):
     return data, sr
 
 
+_worker_failed = False   # True, если звуковой стек недоступен
+
+
 def _worker():
     """Поток-проигрыватель: берёт пути из очереди и играет их по порядку."""
-    import sounddevice as sd
+    global _worker_failed
+    try:
+        import sounddevice as sd
+    except Exception:
+        _worker_failed = True
+        logger.exception("sounddevice недоступен — воспроизведение отключено")
+        return
 
     while True:
         item = _queue.get()
@@ -109,6 +118,8 @@ def play(ref: SoundRef | str):
         logger.warning(f"Звуковой файл не найден: {path}")
         return
     _ensure_worker()
+    if _worker_failed:
+        return
     _queue.put(path)
 
 
