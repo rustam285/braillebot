@@ -500,35 +500,43 @@ def main():
 
     vk_session = vk_api.VkApi(token=VK_TOKEN)
     vk         = vk_session.get_api()
-    longpoll   = VkBotLongPoll(vk_session, GROUP_ID)
     log.info("Бот запущен (PostgreSQL + пул соединений)...")
 
-    for event in longpoll.listen():
-        if event.type == VkBotEventType.MESSAGE_NEW and event.object.message.get("from_id"):
-            peer_id = event.object.message["peer_id"]
-            from_id = event.object.message.get("from_id")
-            text    = event.object.message.get("text", "")
+    # Сетевые сбои longpoll не должны убивать процесс: цикл с паузой.
+    # KeyboardInterrupt — BaseException, его except Exception не ловит,
+    # Ctrl+C по-прежнему завершает бота
+    while True:
+        try:
+            longpoll = VkBotLongPoll(vk_session, GROUP_ID)
+            for event in longpoll.listen():
+                if event.type == VkBotEventType.MESSAGE_NEW and event.object.message.get("from_id"):
+                    peer_id = event.object.message["peer_id"]
+                    from_id = event.object.message.get("from_id")
+                    text    = event.object.message.get("text", "")
 
-            # Авторизация: данные учеников видят только преподаватели
-            # из белого списка ALLOWED_USER_IDS (см. .env.example)
-            if from_id not in ALLOWED_USER_IDS:
-                log.warning(f"Отказ в доступе: user_id={from_id}")
-                try:
-                    send(vk, peer_id, "⛔ Доступ к боту ограничен. "
-                                      "Обратитесь к администратору.")
-                except Exception:
-                    pass
-                continue
+                    # Авторизация: данные учеников видят только преподаватели
+                    # из белого списка ALLOWED_USER_IDS (см. .env.example)
+                    if from_id not in ALLOWED_USER_IDS:
+                        log.warning(f"Отказ в доступе: user_id={from_id}")
+                        try:
+                            send(vk, peer_id, "⛔ Доступ к боту ограничен. "
+                                              "Обратитесь к администратору.")
+                        except Exception:
+                            pass
+                        continue
 
-            try:
-                handle(vk, peer_id, text)
-            except Exception as e:
-                log.error(f"Ошибка обработки: peer_id={peer_id}: {e}",
-                          exc_info=True)
-                try:
-                    send(vk, peer_id, "⚠️ Ошибка. Попробуйте ещё раз.", kb_main())
-                except Exception:
-                    log.exception("Не удалось отправить сообщение об ошибке")
+                    try:
+                        handle(vk, peer_id, text)
+                    except Exception as e:
+                        log.error(f"Ошибка обработки: peer_id={peer_id}: {e}",
+                                  exc_info=True)
+                        try:
+                            send(vk, peer_id, "⚠️ Ошибка. Попробуйте ещё раз.", kb_main())
+                        except Exception:
+                            log.exception("Не удалось отправить сообщение об ошибке")
+        except Exception:
+            log.exception("Сбой longpoll — перезапуск через 5 секунд")
+            time.sleep(5)
 
 if __name__ == "__main__":
     main()
