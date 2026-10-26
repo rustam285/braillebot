@@ -20,11 +20,18 @@ BrailleBot.spec
   в exe запускала копию главного меню — дефект Д-13).
 """
 
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 # qt-material хранит темы (.xml) и шаблоны как данные пакета —
 # PyInstaller их не находит автоматически
 qt_material_datas = collect_data_files('qt_material')
+
+# numpy 2.x импортирует подмодули лениво (через __getattr__ в
+# numpy/__init__.py) — статический анализ PyInstaller их не видит.
+# Без них первый же import numpy в exe падал («No module named
+# numpy._core._exceptions») и умирал ВЕСЬ звук: soundfile импортирует
+# numpy при декодировании первого .ogg
+numpy_hiddenimports = collect_submodules('numpy')
 
 a = Analysis(
     ['main.py'],
@@ -36,6 +43,9 @@ a = Analysis(
         ('sounds', 'sounds'),
     ] + qt_material_datas,
     hiddenimports=[
+        # Аудио: numpy целиком (см. numpy_hiddenimports выше)
+        *numpy_hiddenimports,
+
         # TTS
         'pyttsx3',
         'pyttsx3.drivers',
