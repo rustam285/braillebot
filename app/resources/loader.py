@@ -88,8 +88,11 @@ letters_data[-1] = (None, os.path.join(sounds_dir, "набрать букву з
 
 logger.info(f"Зарегистрировано букв: {len(letters_data)}")
 
+# Звук буквы — абсолютный путь (как у картинок и слов ниже): в exe
+# рабочий каталог не совпадает с каталогом ресурсов, относительный
+# «sounds/а.ogg» там не находился и буквы звучали только из исходников
 letters = {
-    pin: LetterResource(img, snd)
+    pin: LetterResource(img, resource_path(snd))
     for pin, (img, snd) in letters_data.items()
 }
 
