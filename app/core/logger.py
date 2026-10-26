@@ -65,8 +65,18 @@ def setup_logger(
 
     # Файловый вывод
     if log_file is None:
-        log_dir = Path(__file__).parent.parent / "logs"
-        log_dir.mkdir(exist_ok=True)
+        if getattr(sys, "frozen", False):
+            # PyInstaller onedir: __file__ указывает в _internal — логи
+            # должны лежать рядом с exe
+            log_dir = Path(sys.executable).parent / "logs"
+        else:
+            log_dir = Path(__file__).parent.parent / "logs"
+        try:
+            log_dir.mkdir(exist_ok=True)
+        except OSError:
+            # Program Files и т.п. — пишем в профиль пользователя
+            log_dir = Path.home() / "BrailleBotLogs"
+            log_dir.mkdir(exist_ok=True)
         log_file = str(log_dir / "braille_bot.log")
 
     try:
