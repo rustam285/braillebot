@@ -24,9 +24,11 @@ class AppConfig:
     # ═══════════════════════════════════════════════════════════
     # GUI (PySide6 + Material)
     # ═══════════════════════════════════════════════════════════
-    # Материальная тема: light_blue | dark_teal | system (без qt-material,
-    # системная Qt — запасной вариант для очень слабых ПК)
-    THEME: str = os.getenv("THEME", "light_blue")
+    # Тема оформления: high_contrast (по умолчанию — чёрный фон, белый
+    # текст, жёлтый акцент, максимально контрастная для слабовидящих)
+    # | light_blue | dark_teal | system (без qt-material, системная Qt —
+    # запасной вариант для очень слабых ПК)
+    THEME: str = os.getenv("THEME", "high_contrast")
     # Множитель размера шрифта для слабовидящих (1.0 — стандарт)
     FONT_SCALE: float = float(os.getenv("FONT_SCALE", "1.0"))
 
