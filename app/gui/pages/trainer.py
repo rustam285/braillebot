@@ -20,7 +20,7 @@ from audio.sounds import sounds, S
 from input_modes import InputHandler, ModeManager
 from dictation import DictationModule
 from recognition.braille_table import pin_to_char
-from resources import letters, images, words_for_dict, all_words
+from resources import letters, images, words_for_dict_lower
 from database import StudentDB
 from speech.tts import TTSWorker
 from core.session import session
@@ -275,8 +275,8 @@ class TrainerPage(QWidget):
         text = self.word_text()
         if not text:
             self.tts.say("Слово пустое")
-        elif text.lower() in all_words:
-            play_sound(words_for_dict[text.lower()])
+        elif text.lower() in words_for_dict_lower:
+            play_sound(words_for_dict_lower[text.lower()])
         else:
             self.tts.say(text)
 

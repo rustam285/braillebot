@@ -129,3 +129,7 @@ for word in all_words:
         # игнорируется при воспроизведении
         logger.warning(f"Звук слова «{word}» не найден — слово будет озвучено TTS")
         words_for_dict[word] = SoundRef(None)
+
+# Регистронезависимый индекс: в словарях есть «Тома»/«Дима», ученик
+# набирает строчными — раньше совпадения не было и шёл TTS
+words_for_dict_lower = {w.lower(): ref for w, ref in words_for_dict.items()}
