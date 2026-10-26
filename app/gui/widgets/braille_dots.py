@@ -7,11 +7,19 @@ gui/widgets/braille_dots.py
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from config import config
+
+# Максимальный контраст для слабовидящих: активная точка — жёлтая с
+# чёрной обводкой, неактивная — тёмная с белой обводкой (видна на любом
+# фоне и не путается с активной)
+ACTIVE_FILL    = QColor("#FFD400")
+ACTIVE_BORDER  = QColor("#000000")
+INACTIVE_FILL  = QColor("#2E2E2E")
+INACTIVE_BORDER = QColor("#FFFFFF")
 
 
 class BrailleDotsWidget(QWidget):
@@ -63,16 +71,12 @@ class BrailleDotsWidget(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        pal = self.palette()
-        active_color = pal.highlight().color()
-        # Неактивная точка — приглушённый серый, заметный на любом фоне
-        inactive_color = QColor(176, 190, 197)
-
         for i, (x, y, r) in enumerate(self._positions()):
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(
-                active_color if self._active[i] else inactive_color
+            active = self._active[i]
+            painter.setPen(
+                QPen(ACTIVE_BORDER if active else INACTIVE_BORDER, 3)
             )
+            painter.setBrush(ACTIVE_FILL if active else INACTIVE_FILL)
             painter.drawEllipse(x - r, y - r, r * 2, r * 2)
 
         painter.end()
