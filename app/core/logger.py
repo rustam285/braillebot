@@ -28,7 +28,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 def setup_logger(
     name: str,
-    level: int = logging.INFO,
+    level: int | None = None,      # None — берём LOG_LEVEL из .env
     log_file: Optional[str] = None
 ) -> logging.Logger:
     """
@@ -42,6 +42,17 @@ def setup_logger(
     Returns:
         Настроенный logger
     """
+    if level is None:
+        # импорт строго внутри функции: config.py тянет только stdlib+dotenv
+        # и ничего не импортирует из core — циклического импорта нет
+        try:
+            from config import get_log_level_int
+            level = get_log_level_int()
+        except Exception:
+            level = logging.INFO
+            logging.getLogger(__name__).warning(
+                "LOG_LEVEL не разрешён, используется INFO", exc_info=True
+            )
     logger = logging.getLogger(name)
 
     # Если у логгера уже есть обработчики, не добавляем новые

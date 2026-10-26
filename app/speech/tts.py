@@ -13,7 +13,13 @@ def _tts_process(text: str):
     import pyttsx3
     engine = pyttsx3.init()
     engine.setProperty("rate", 150)
-    engine.setProperty("voice", "russian")
+    # "russian" — не валидный voice-id для sapi5 (молча игнорируется);
+    # выбираем русский голос строго по ru-ru/имени, иначе системный
+    for v in engine.getProperty("voices"):
+        voice_text = (v.id + " " + v.name).lower()
+        if "ru-ru" in voice_text or "russian" in voice_text:
+            engine.setProperty("voice", v.id)
+            break
     engine.say(text)
     engine.runAndWait()
     engine.stop()

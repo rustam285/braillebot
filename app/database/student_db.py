@@ -31,7 +31,8 @@ class StudentDB:
                         " ON CONFLICT DO NOTHING",
                         (student_id,),
                     )
-            logger.info(f"Ученик {student_id} добавлен или уже существует")
+            # Без кода ученика: INFO пишется и при дефолтном LOG_LEVEL
+            logger.info("Ученик добавлен или уже существует")
         except Exception as e:
             logger.error(f"Ошибка при создании ученика {student_id}: {e}", exc_info=True)
             raise
