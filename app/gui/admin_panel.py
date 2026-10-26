@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from database import StudentDB
+from database.db_worker import get_db_worker
 
 COLUMNS = ["Ученик", "Диктантов", "Ошибок", "Ср. оценка", "Последний сеанс"]
 
@@ -144,14 +145,22 @@ class AdminPanel(QWidget):
 
     # ── Данные ────────────────────────────────────────────────────
     def reload(self):
-        try:
-            rows = self.db.get_all_students()
-            self.model.set_rows(rows)
-            self.count_label.setText(f"Учеников: {len(rows)}")
-            self._status(f"Данные обновлены", ok=True)
-        except Exception as e:
-            self.model.set_rows([])
-            self._status(f"Ошибка БД: {e}", ok=False)
+        # Загрузка в фоне (T-17): при недоступной БД окно остаётся живым,
+        # а не замирает на connect_timeout
+        self._status("Загрузка…", ok=True)
+        task = get_db_worker().submit(self.db.get_all_students)
+        task.done.connect(self._on_loaded)
+        task.failed.connect(self._on_load_failed)
+
+    def _on_loaded(self, rows):
+        self.model.set_rows(rows)
+        self.count_label.setText(f"Учеников: {len(rows)}")
+        self._status(f"Данные обновлены", ok=True)
+
+    def _on_load_failed(self, msg):
+        # Трейсбек уже залогирован воркером
+        self.model.set_rows([])
+        self._status(f"Ошибка БД: {msg}", ok=False)
 
     def _selected_id(self) -> str | None:
         idx = self.table.currentIndex()
@@ -181,12 +190,16 @@ class AdminPanel(QWidget):
         if answer != QMessageBox.StandardButton.Yes:
             return
 
-        try:
-            self.db.delete_student(sid)
-            self._status(f"✓ {sid} удалён", ok=True)
-            self.reload()
-        except Exception as e:
-            self._status(f"Ошибка: {e}", ok=False)
+        # Удаление в фоне (T-17): модальное окно закрыто, БД может думать
+        # секунды — статус вместо замороженного интерфейса
+        self._status(f"Удаление {sid}…", ok=True)
+        task = get_db_worker().submit(lambda: self.db.delete_student(sid))
+        task.done.connect(lambda _r, s=sid: self._on_deleted(s))
+        task.failed.connect(lambda msg: self._status(f"Ошибка: {msg}", ok=False))
+
+    def _on_deleted(self, sid: str):
+        self._status(f"✓ {sid} удалён", ok=True)
+        self.reload()
 
     def _status(self, text: str, ok: bool):
         self.status_label.setText(text)

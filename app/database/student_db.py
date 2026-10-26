@@ -13,6 +13,7 @@ database/student_db.py
 import re
 from datetime import date as dt_date
 from .connection import DatabaseConnection, DatabaseDictConnection
+from .db_worker import get_db_worker
 from core.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -105,12 +106,17 @@ class StudentDB:
         """
         Сохраняет итог одного диктанта.
         Вызывается из dictation/module.py когда диктант завершён.
+
+        Fire-and-forget (T-17): запись уходит в фоновый поток БД и не
+        блокирует GUI; ошибки логирует воркер. Вставка результата и
+        ошибок — одна задача, т.е. одно соединение и одна транзакция.
         """
         # Дата в формате ISO YYYY-MM-DD: лексикографическая сортировка
         # (ORDER BY date / MAX(date)) совпадает с хронологической.
         # Старые записи DD-MM-YYYY конвертируются db/migrate_dates.sql.
         today = dt_date.today().strftime("%Y-%m-%d")
-        try:
+
+        def _write():
             with DatabaseConnection() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
@@ -130,9 +136,8 @@ class StudentDB:
                             (result_id, word),
                         )
             logger.info(f"Результат диктанта сохранен: ученик={student_id}, диктант={dictation_name}, ошибок={errors}, оценка={grade}")
-        except Exception as e:
-            logger.error(f"Ошибка при сохранении результата диктанта для {student_id}: {e}", exc_info=True)
-            raise
+
+        get_db_worker().submit(_write)
 
     def get_student_progress(self, student_id: str) -> dict:
         """

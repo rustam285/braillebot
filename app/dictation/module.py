@@ -32,7 +32,7 @@ def _inline_schedule(delay_ms: int, fn):
 
 class DictationModule:
     def __init__(self, student_id: str, db: StudentDB,
-                 view=None, scheduler=None):
+                 view=None, scheduler=None, progress: dict | None = None):
         self.student_id  = student_id
         self.db          = db
         self.view        = view
@@ -51,7 +51,10 @@ class DictationModule:
         self.today       = datetime.date.today().strftime("%Y-%m-%d")  # ISO: корректная сортировка и единый формат с БД
         self.tts         = TTSWorker()
 
-        self._load_progress()
+        # Прогресс передан заранее (T-17): GUI загрузил его фоновой
+        # задачей вместе с ensure_student — второго блокирующего
+        # запроса при старте диктанта нет
+        self._load_progress(progress)
 
         self.current_letter: str | None = None
         self.current_word:   str | None = None
@@ -71,9 +74,10 @@ class DictationModule:
         self.tts.say(phrase)
 
     # ── Прогресс ─────────────────────────────────────────────────
-    def _load_progress(self):
+    def _load_progress(self, progress: dict | None):
         self.student_data = {
-            self.student_id: self.db.get_student_progress(self.student_id)
+            self.student_id: progress if progress is not None
+            else self.db.get_student_progress(self.student_id)
         }
         self.student_data[self.student_id].setdefault(self.today, {})
 

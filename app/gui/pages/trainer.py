@@ -22,6 +22,7 @@ from dictation import DictationModule
 from recognition.braille_table import pin_to_char
 from resources import letters, images, words_for_dict_lower
 from database import StudentDB
+from database.db_worker import DbTask, get_db_worker
 from speech.tts import TTSWorker
 from core.session import session
 from core.logger import setup_logger
@@ -51,6 +52,12 @@ class TrainerPage(QWidget):
         self.dictation_module: DictationModule | None = None
         self.waiting_for_student_id = False
         self.typed_id = ""
+
+        # Ожидающийся старт диктанта (T-17): задача выполняется в фоновом
+        # потоке БД; счётчик эпох отключает реакцию на устаревшие ответы
+        # (ушли со страницы / сменили режим, пока БД отвечала)
+        self._start_task: DbTask | None = None
+        self._start_epoch = 0
 
         # QTimer-планировщик для диктанта: окно не замирает (AUDIT 3.7)
         self._scheduler = lambda delay_ms, fn: QTimer.singleShot(delay_ms, fn)
@@ -165,6 +172,7 @@ class TrainerPage(QWidget):
 
     def _enter_dictation_mode(self):
         session.mode = "dictation"
+        self._invalidate_pending_start()
         self.waiting_for_student_id = True
         self.typed_id = ""
         self.id_edit.clear()
@@ -176,6 +184,7 @@ class TrainerPage(QWidget):
 
     def _enter_free_mode(self):
         session.mode = "free"
+        self._invalidate_pending_start()
         if self.dictation_module is not None:
             self.dictation_module.shutdown()
         self.dictation_module = None
@@ -219,6 +228,13 @@ class TrainerPage(QWidget):
         self.dots.clear_dots()
 
     # ── Ученик ────────────────────────────────────────────────────
+    def _invalidate_pending_start(self):
+        # Уход со страницы / смена режима делает ожидающийся старт
+        # устаревшим: воркер задачу всё равно выполнит (и залогирует
+        # ошибку, если она упадёт), но реакция GUI отключается
+        self._start_epoch += 1
+        self._start_task = None
+
     def _confirm_student_id(self):
         code = " ".join(self.id_edit.text().split())   # схлопнуть пробелы
         if not code:
@@ -232,22 +248,42 @@ class TrainerPage(QWidget):
             )
             self.id_edit.setFocus()
             return
-        try:
+        if self._start_task is not None:
+            return   # уже ждём ответа БД — повторный Enter ничего не меняет
+
+        # Оба запроса — одной фоновой задачей (T-17): при недоступной БД
+        # окно не замирает на connect_timeout, ответ приходит сигналами
+        self._start_epoch += 1
+        epoch = self._start_epoch
+
+        def _load():
             self.db.ensure_student(code)
+            return self.db.get_student_progress(code)
+
+        task = get_db_worker().submit(_load)
+        self._start_task = task
+        task.done.connect(
+            lambda progress: self._dictation_started(epoch, code, progress)
+        )
+        task.failed.connect(
+            lambda msg: self._dictation_start_failed(epoch, msg)
+        )
+
+    def _dictation_started(self, epoch: int, code: str, progress: dict):
+        if epoch != self._start_epoch:
+            return   # ответ пришёл после ухода со страницы — игнорируем
+        self._start_task = None
+        try:
             module = DictationModule(
-                code, self.db, view=self, scheduler=self._scheduler
+                code, self.db, view=self, scheduler=self._scheduler,
+                progress=progress,
             )
         except Exception:
             # Код ученика в лог не пишем (ФЗ-152) — только его длину
             logger.exception(
                 "Не удалось начать диктант (длина кода %d)", len(code)
             )
-            session.student_id = None
-            self.waiting_for_student_id = True
-            self.stack.setCurrentIndex(1)   # назад к полю ввода кода
-            self.id_edit.selectAll()
-            self.id_edit.setFocus()
-            self.tts.say("Нет связи с базой данных. Попробуйте позже")
+            self._dictation_start_failed_ui()
             return
         session.student_id = code
         self.waiting_for_student_id = False
@@ -255,6 +291,22 @@ class TrainerPage(QWidget):
         self.dictation_module = module
         module.next_letter()
         self._update_mode_label()
+
+    def _dictation_start_failed(self, epoch: int, msg: str):
+        if epoch != self._start_epoch:
+            return
+        self._start_task = None
+        # Трейсбек уже залогирован воркером; код не пишем (ФЗ-152)
+        logger.error("БД не ответила при старте диктанта: %s", msg)
+        self._dictation_start_failed_ui()
+
+    def _dictation_start_failed_ui(self):
+        session.student_id = None
+        self.waiting_for_student_id = True
+        self.stack.setCurrentIndex(1)   # назад к полю ввода кода
+        self.id_edit.selectAll()
+        self.id_edit.setFocus()
+        self.tts.say("Нет связи с базой данных. Попробуйте позже")
 
     # ── Операции со словом (порт reading/free_mode.py) ────────────
     def _add_letter(self, pin: int):
@@ -358,6 +410,7 @@ class TrainerPage(QWidget):
         # диктанта. Спонтанные Hide (сворачивание окна) НЕ глушат диктант:
         # shutdown() необратим, молча убивать диктант сворачиванием нельзя
         if not event.spontaneous():
+            self._invalidate_pending_start()   # поздний ответ БД не стартует диктант
             if self.dictation_module is not None:
                 self.dictation_module.shutdown()
             self._hint_timer.stop()

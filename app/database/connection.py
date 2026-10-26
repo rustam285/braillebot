@@ -20,17 +20,19 @@ load_dotenv()
 
 logger = setup_logger(__name__)
 
-# Глобальный пул соединений
-_connection_pool: Optional[pool.SimpleConnectionPool] = None
-_dict_connection_pool: Optional[pool.SimpleConnectionPool] = None
+# Глобальный пул соединений.
+# ThreadedConnectionPool (T-17): соединения берёт и фоновый поток БД
+# (database.db_worker), и GUI-поток; SimpleConnectionPool не потокобезопасен
+_connection_pool: Optional[pool.ThreadedConnectionPool] = None
+_dict_connection_pool: Optional[pool.ThreadedConnectionPool] = None
 
 
-def _init_pool() -> pool.SimpleConnectionPool:
+def _init_pool() -> pool.ThreadedConnectionPool:
     """
     Инициализирует пул обычных соединений.
 
     Returns:
-        SimpleConnectionPool: Пул соединений
+        ThreadedConnectionPool: Пул соединений
 
     Raises:
         RuntimeError: Если DATABASE_URL не задан или не удалось создать пул
@@ -42,7 +44,7 @@ def _init_pool() -> pool.SimpleConnectionPool:
 
     try:
         logger.info(f"Инициализация пула соединений (min={config.DB_POOL_MIN_CONN}, max={config.DB_POOL_MAX_CONN})...")
-        connection_pool = pool.SimpleConnectionPool(
+        connection_pool = pool.ThreadedConnectionPool(
             minconn=config.DB_POOL_MIN_CONN,
             maxconn=config.DB_POOL_MAX_CONN,
             dsn=config.DATABASE_URL,
@@ -67,12 +69,12 @@ def _init_pool() -> pool.SimpleConnectionPool:
         raise RuntimeError(error_msg) from e
 
 
-def _init_dict_pool() -> pool.SimpleConnectionPool:
+def _init_dict_pool() -> pool.ThreadedConnectionPool:
     """
     Инициализирует пул соединений с DictCursor.
 
     Returns:
-        SimpleConnectionPool: Пул соединений с DictCursor
+        ThreadedConnectionPool: Пул соединений с DictCursor
 
     Raises:
         RuntimeError: Если DATABASE_URL не задан или не удалось создать пул
@@ -84,7 +86,7 @@ def _init_dict_pool() -> pool.SimpleConnectionPool:
 
     try:
         logger.info(f"Инициализация пула DictCursor соединений (min={config.DB_POOL_MIN_CONN}, max={config.DB_POOL_MAX_CONN})...")
-        connection_pool = pool.SimpleConnectionPool(
+        connection_pool = pool.ThreadedConnectionPool(
             minconn=config.DB_POOL_MIN_CONN,
             maxconn=config.DB_POOL_MAX_CONN,
             dsn=config.DATABASE_URL,
@@ -235,22 +237,25 @@ class DatabaseConnection:
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         if self.conn:
-            if exc_type is not None:
-                # Откатываем транзакцию при ошибке
-                try:
-                    self.conn.rollback()
-                    logger.debug("Транзакция откачена из-за ошибки")
-                except Exception as e:
-                    logger.error(f"Ошибка при откате транзакции: {e}", exc_info=True)
-            else:
-                # Коммитим транзакцию при успехе
-                try:
-                    self.conn.commit()
-                    logger.debug("Транзакция закоммичена")
-                except Exception as e:
-                    logger.error(f"Ошибка при коммите транзакции: {e}", exc_info=True)
-
-            return_connection(self.conn)
+            try:
+                if exc_type is not None:
+                    # Откатываем транзакцию при ошибке
+                    try:
+                        self.conn.rollback()
+                        logger.debug("Транзакция откачена из-за ошибки")
+                    except Exception as e:
+                        logger.error(f"Ошибка при откате транзакции: {e}", exc_info=True)
+                else:
+                    # Коммитим транзакцию при успехе
+                    try:
+                        self.conn.commit()
+                        logger.debug("Транзакция закоммичена")
+                    except Exception as e:
+                        logger.error(f"Ошибка при коммите транзакции: {e}", exc_info=True)
+            finally:
+                # Соединение возвращается при ЛЮБОМ исходе (T-17): один
+                # невозвращённый коннект исчерпал бы DB_POOL_MAX_CONN=5
+                return_connection(self.conn)
 
 
 class DatabaseDictConnection:
@@ -274,20 +279,22 @@ class DatabaseDictConnection:
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         if self.conn:
-            if exc_type is not None:
-                try:
-                    self.conn.rollback()
-                    logger.debug("DictCursor транзакция откачена из-за ошибки")
-                except Exception as e:
-                    logger.error(f"Ошибка при откате DictCursor транзакции: {e}", exc_info=True)
-            else:
-                try:
-                    self.conn.commit()
-                    logger.debug("DictCursor транзакция закоммичена")
-                except Exception as e:
-                    logger.error(f"Ошибка при коммите DictCursor транзакции: {e}", exc_info=True)
-
-            return_dict_connection(self.conn)
+            try:
+                if exc_type is not None:
+                    try:
+                        self.conn.rollback()
+                        logger.debug("DictCursor транзакция откачена из-за ошибки")
+                    except Exception as e:
+                        logger.error(f"Ошибка при откате DictCursor транзакции: {e}", exc_info=True)
+                else:
+                    try:
+                        self.conn.commit()
+                        logger.debug("DictCursor транзакция закоммичена")
+                    except Exception as e:
+                        logger.error(f"Ошибка при коммите DictCursor транзакции: {e}", exc_info=True)
+            finally:
+                # Соединение возвращается при ЛЮБОМ исходе (T-17)
+                return_dict_connection(self.conn)
 
 
 def close_all_connections() -> None:
