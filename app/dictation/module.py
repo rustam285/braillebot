@@ -44,6 +44,7 @@ class DictationModule:
 
         self.current_letter: str | None = None
         self.current_word:   str | None = None
+        self._word_epoch     = 0   # счётчик слов: отменяет устаревшие таймеры
         self.word_queue                 = None
         self.words_history: list        = []
         self._current_result: dict | None = None
@@ -132,14 +133,17 @@ class DictationModule:
             self.next_letter()
             return
         try:
-            self.current_word = next(self.word_queue)
+            word = next(self.word_queue)
+            self.current_word = word
+            self._word_epoch += 1
+            epoch = self._word_epoch
 
-            def _say_word_command():
+            def _say_word_command(word=word, epoch=epoch):
                 play_sound(sounds[S.TYPE_WORD])
-                self._schedule(
-                    config.DELAY_BEFORE_WORD,
-                    lambda: play_sound(words_for_dict[self.current_word]),
-                )
+                def _play(word=word, epoch=epoch):
+                    if self._word_epoch == epoch and word in words_for_dict:
+                        play_sound(words_for_dict[word])
+                self._schedule(config.DELAY_BEFORE_WORD, _play)
 
             self._schedule(config.DELAY_AFTER_SOUND, _say_word_command)
 
@@ -150,11 +154,15 @@ class DictationModule:
     def check_word(self, user_word: str):
         if user_word.lower() == "стоп":
             self._save_current_dictation()
-            play_sound(sounds[S.DONE])
             self._finish()
             return
 
         if not self.current_word:
+            return                    # слово ещё не объявлено — тишина
+        if not user_word:
+            # Случайный Numpad − — не ошибка, но и не тишина
+            # (для незрячего тихий отказ равен зависанию)
+            play_sound(sounds[S.TYPE_WORD])   # «наберите слово»
             return
 
         # Сравнение без учёта регистра: тренажёр передаёт слово
