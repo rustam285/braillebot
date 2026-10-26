@@ -24,9 +24,16 @@ from resources import letters, images, words_for_dict, all_words
 from database import StudentDB
 from speech.tts import TTSWorker
 from core.session import session
+from core.logger import setup_logger
 from config import config
 from ..keys import neutral_name
 from ..widgets import BrailleDotsWidget, WordView
+
+logger = setup_logger(__name__)
+
+# Единый лимит кода ученика: и поле ввода, и проверка (32 хватает для
+# «Ученик N»; сверх длинных мусорных кодов в БД быть не должно)
+STUDENT_CODE_MAX_LEN = 32
 
 
 class TrainerPage(QWidget):
@@ -118,6 +125,9 @@ class TrainerPage(QWidget):
         ef.setPointSizeF(14 * config.FONT_SCALE)
         self.id_edit.setFont(ef)
         self.id_edit.setAccessibleName("Код ученика")
+        # Сознательно БОЛЬШЕ лимита проверки: молчаливое обрезание ввода
+        # для незрячего ученика хуже, чем озвученный отказ веткой выше
+        self.id_edit.setMaxLength(STUDENT_CODE_MAX_LEN + 16)
         self.id_edit.returnPressed.connect(self._confirm_student_id)
         id_layout.addWidget(self.id_edit, 1)
         id_layout.addStretch(3)
@@ -193,17 +203,40 @@ class TrainerPage(QWidget):
 
     # ── Ученик ────────────────────────────────────────────────────
     def _confirm_student_id(self):
-        code = self.id_edit.text().strip()
+        code = " ".join(self.id_edit.text().split())   # схлопнуть пробелы
         if not code:
+            self.tts.say("Поле пустое. Введите код ученика")
+            self.id_edit.setFocus()
+            return
+        if len(code) > STUDENT_CODE_MAX_LEN:
+            self.tts.say(
+                f"Код слишком длинный, не больше "
+                f"{STUDENT_CODE_MAX_LEN} символов"
+            )
+            self.id_edit.setFocus()
+            return
+        try:
+            self.db.ensure_student(code)
+            module = DictationModule(
+                code, self.db, view=self, scheduler=self._scheduler
+            )
+        except Exception:
+            # Код ученика в лог не пишем (ФЗ-152) — только его длину
+            logger.exception(
+                "Не удалось начать диктант (длина кода %d)", len(code)
+            )
+            session.student_id = None
+            self.waiting_for_student_id = True
+            self.stack.setCurrentIndex(1)   # назад к полю ввода кода
+            self.id_edit.selectAll()
+            self.id_edit.setFocus()
+            self.tts.say("Нет связи с базой данных. Попробуйте позже")
             return
         session.student_id = code
         self.waiting_for_student_id = False
         self.stack.setCurrentIndex(0)
-        self.db.ensure_student(code)
-        self.dictation_module = DictationModule(
-            code, self.db, view=self, scheduler=self._scheduler
-        )
-        self.dictation_module.next_letter()
+        self.dictation_module = module
+        module.next_letter()
         self._update_mode_label()
 
     # ── Операции со словом (порт reading/free_mode.py) ────────────
