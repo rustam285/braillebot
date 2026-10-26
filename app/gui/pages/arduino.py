@@ -43,12 +43,13 @@ class ArduinoPage(QWidget):
         outer.addLayout(header)
 
         body = QHBoxLayout()
-        body.addStretch(1)
 
+        # Точки — слева (как в тренажёре), буква — в центре оставшейся
+        # площади: подсветка точек не перекрывает результат распознавания
         from ..widgets import BrailleDotsWidget
         self.dots = BrailleDotsWidget(dot_ratio=0.05)
         self.dots.setMaximumWidth(320)
-        body.addWidget(self.dots)
+        body.addWidget(self.dots, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.letter_label = QLabel("")
         self.letter_label.setObjectName("bigLetter")
@@ -59,8 +60,7 @@ class ArduinoPage(QWidget):
         big.setPointSizeF(48)
         big.setBold(True)
         self.letter_label.setFont(big)
-        body.addWidget(self.letter_label)
-        body.addStretch(1)
+        body.addWidget(self.letter_label, 1)
         outer.addLayout(body, 1)
 
         footer = QHBoxLayout()

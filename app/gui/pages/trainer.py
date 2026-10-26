@@ -84,18 +84,25 @@ class TrainerPage(QWidget):
         self.stack = QStackedLayout()
         outer.addLayout(self.stack, 1)
 
-        # — Основная: слово сверху, точки по центру ————————
+        # — Основная: точки слева, слово — в центре оставшейся площади ——
+        # (точки не перекрывают набранный текст — важно для слабовидящих)
         main = QWidget()
         main_layout = QVBoxLayout(main)
         main_layout.setContentsMargins(0, 12, 0, 0)
 
-        self.word_view = WordView()
-        self.word_view.set_image_paths(images)
-        main_layout.addWidget(self.word_view, 1)
+        body = QHBoxLayout()
+        body.addSpacing(24)
 
         self.dots = BrailleDotsWidget()
         self.dots.setMaximumWidth(420)
-        main_layout.addWidget(self.dots, 3, Qt.AlignmentFlag.AlignCenter)
+        body.addWidget(self.dots, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.word_view = WordView()
+        self.word_view.set_image_paths(images)
+        body.addWidget(self.word_view, 1)
+        body.addSpacing(24)
+
+        main_layout.addLayout(body, 1)
 
         self.hint_label = QLabel()
         self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
