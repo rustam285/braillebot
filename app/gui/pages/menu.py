@@ -8,8 +8,8 @@ gui/pages/menu.py
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont, QKeySequence, QShortcut
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QLabel, QPushButton, QVBoxLayout, QWidget,
 )
@@ -89,5 +89,10 @@ class MenuPage(QWidget):
         super().keyPressEvent(event)
 
     def _open_vk(self):
-        from PySide6.QtGui import QDesktopServices, QUrl
-        QDesktopServices.openUrl(QUrl(VK_URL))
+        # QUrl живёт в QtCore: в QtGui его нет (PySide6 6.8), старый
+        # отложенный импорт кидал ImportError при каждом клике
+        ok = QDesktopServices.openUrl(QUrl(VK_URL))
+        if not ok:
+            # сломана ассоциация браузера — запасной путь
+            import webbrowser
+            webbrowser.open(VK_URL)
