@@ -102,7 +102,15 @@ class ArduinoReader:
         except UnicodeDecodeError as e:
             logger.warning(f"Ошибка декодирования данных от Arduino: {e}")
         except serial.SerialException as e:
-            logger.error(f"Ошибка чтения из Serial-порта: {e}", exc_info=True)
+            # Порт выдернули: закрываем и помечаем отключённым — иначе
+            # _poll дёргает in_waiting каждые 100 мс и спамит лог
+            logger.error(f"Соединение с Arduino потеряно: {e}")
+            try:
+                self._ser.close()
+            except Exception:
+                pass
+            self._ser = None
+            return None
         except Exception as e:
             logger.error(f"Неожиданная ошибка при чтении от Arduino: {e}", exc_info=True)
         return None

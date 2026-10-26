@@ -77,8 +77,16 @@ class ArduinoPage(QWidget):
         self.poll_timer.setInterval(self.POLL_MS)
         self.poll_timer.timeout.connect(self._poll)
 
+        # Автопереподключение: таймер-ОБЪЕКТ (не singleShot), чтобы
+        # ручное «Переподключить» могло его отменить через stop()
+        self._reconnect_timer = QTimer(self)
+        self._reconnect_timer.setSingleShot(True)
+        self._reconnect_timer.timeout.connect(self._reconnect)
+        self._reconnect_delay_ms = 2000
+
     # ── Serial ────────────────────────────────────────────────────
     def connect_arduino(self):
+        self._reconnect_timer.stop()   # отменить зависший автоповтор
         if self.reader:
             self.reader.close()
             self.reader = None
@@ -92,8 +100,30 @@ class ArduinoPage(QWidget):
                 "Arduino не найдена — проверьте USB-подключение (драйвер CH340)"
             )
 
+    def _on_disconnected(self):
+        # _poll зовёт этот метод каждые 100 мс: текст меняем только
+        # при изменении, переподключение планируем один раз
+        text = "Матрица отключена — проверьте USB-кабель"
+        if self.status_label.text() != text:
+            self.status_label.setText(text)
+        if self.isVisible() and not self._reconnect_timer.isActive():
+            self._reconnect_timer.start(self._reconnect_delay_ms)
+
+    def _reconnect(self):
+        if not self.isVisible():
+            return
+        self.connect_arduino()
+        if self.reader and self.reader.connected:
+            self._reconnect_delay_ms = 2000      # снова быстрый retry
+        else:
+            # нарастающий интервал: сканирование COM-портов не должно
+            # дёргать GUI-поток каждые 2 с бесконечно
+            self._reconnect_delay_ms = min(self._reconnect_delay_ms * 2, 8000)
+            self._on_disconnected()
+
     def _poll(self):
         if not self.reader or not self.reader.connected:
+            self._on_disconnected()
             return
         result = self.reader.read()
         if result is None:
