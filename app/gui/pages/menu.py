@@ -95,4 +95,5 @@ class MenuPage(QWidget):
         if not ok:
             # сломана ассоциация браузера — запасной путь
             import webbrowser
+            # VK_URL — константа модуля, внешний ввод не попадает: «command injection» сканера — ложное срабатывание
             webbrowser.open(VK_URL)

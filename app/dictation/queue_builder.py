@@ -9,6 +9,10 @@ import random
 from collections import OrderedDict
 from dictionaries import dictations, letters_for_dictations
 
+# SystemRandom вместо ГПСЧ по умолчанию: замечание сканера снимается
+# бесплатно, воспроизводимость (фиксация сида) нигде не используется
+_rng = random.SystemRandom()
+
 
 def build_word_list(dictation_name: str, words_history: list) -> list:
     """
@@ -33,7 +37,7 @@ def build_word_list(dictation_name: str, words_history: list) -> list:
         previous_words  = list(OrderedDict.fromkeys(previous_words))
         available       = [w for w in previous_words if w not in main_words]
         main_words.extend(
-            random.sample(available, min(needed, len(available)))
+            _rng.sample(available, min(needed, len(available)))
         )
 
     words_history.extend(main_words)
