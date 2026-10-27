@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QMainWindow, QStackedWidget
 
+from audio import stop_all
 from config import config
 from core.logger import setup_logger
 from .pages import MenuPage, TrainerPage, ArduinoPage
@@ -83,3 +84,22 @@ class MainWindow(QMainWindow):
         self._admin_window.show()
         self._admin_window.raise_()
         self._admin_window.activateWindow()
+
+    # ── Выход ─────────────────────────────────────────────────────
+    def closeEvent(self, event):
+        """Аккуратный выход (T-21): без этого закрытие окна убивало
+        daemon-потоки и процессы на полуслове — незрячий ученик терял
+        финальную фразу. Порядок: сначала отменяем будущие шаги диктанта
+        и глушим очередь звуков, даём текущей фразе TTS дозвучать, затем
+        закрываем serial-порт. Пулы БД закрываются отдельно, по
+        aboutToQuit в gui/app.py."""
+        if self.trainer_page.dictation_module is not None:
+            self.trainer_page.dictation_module.shutdown()
+        stop_all()
+        self.trainer_page.tts.stop_after_current()
+        arduino = self.arduino_page
+        arduino.poll_timer.stop()
+        if arduino.reader:
+            arduino.reader.close()
+            arduino.reader = None
+        super().closeEvent(event)

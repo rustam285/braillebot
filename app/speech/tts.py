@@ -44,6 +44,17 @@ class TTSWorker:
         )
         self._proc.start()
 
+    def stop_after_current(self, timeout: float = 3.0):
+        """Мягкая остановка при выходе из приложения: даём текущей фразе
+        дозвучать — daemon-процесс иначе убивается интерпретатором на
+        полуслове. Зависший SAPI не должен подвешивать закрытие окна,
+        поэтому после таймаута процесс завершается принудительно."""
+        if self._proc and self._proc.is_alive():
+            self._proc.join(timeout)
+            if self._proc.is_alive():
+                self._proc.terminate()
+                self._proc.join(timeout=0.2)
+
 
 _tts_singleton: TTSWorker | None = None
 
