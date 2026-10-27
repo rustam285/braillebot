@@ -160,7 +160,7 @@ if errorlevel 1 (
 )
 echo     Конвертация старых дат db\migrate_dates.sql — если база пустая,
 echo     скрипт просто ничего не изменит ...
-"%PSQL%" -U postgres -d braille -f db\migrate_dates.sql >nul
+"%PSQL%" -U postgres -d braille -f db\migrate_dates.sql
 echo.
 echo     База создана. Теперь в app\.env и vk_bot\.env укажите:
 echo       DATABASE_URL=postgresql://postgres:ВАШ_ПАРОЛЬ@localhost:5432/braille
@@ -210,7 +210,7 @@ if errorlevel 1 (
     goto :fail
 )
 echo     Конвертация старых дат db\migrate_dates.sql ...
-pgsql\bin\psql.exe -h localhost -p 5433 -U postgres -d braille -q -f db\migrate_dates.sql >nul 2>&1
+pgsql\bin\psql.exe -h localhost -p 5433 -U postgres -d braille -q -f db\migrate_dates.sql 2>&1
 
 :portable_done
 echo     Локальная база готова: postgresql://postgres@localhost:5433/braille

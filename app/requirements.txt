@@ -11,6 +11,9 @@ qt-material==2.17
 # Аудио: чтение .ogg (libsndfile) и вывод (PortAudio)
 sounddevice==0.5.6
 soundfile==0.14.0
+# numpy ставится транзитивно (soundfile/PyInstaller); фиксируем мажор,
+# чтобы новая ветка 3.x не сломала воспроизведение и сборку exe
+numpy<3
 
 # Основные библиотеки
 psycopg2-binary==2.9.10
@@ -20,6 +23,7 @@ pyttsx3==2.90
 
 # Для компиляции в .exe (не требуется при запуске из исходников)
 pyinstaller==6.10.0
+pyinstaller-hooks-contrib==2026.9
 
 # Тестирование
 pytest>=7.4.0

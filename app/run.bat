@@ -1,2 +1,3 @@
 cd /d "%~dp0"
-python main.py
+..\.venv\Scripts\python.exe main.py
+pause
