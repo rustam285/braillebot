@@ -19,7 +19,7 @@ from audio.sounds import sounds, S
 from dictionaries import letter_code_map
 from resources.loader import words_for_dict, letters
 from database import StudentDB
-from speech.tts import TTSWorker
+from speech.tts import TTSWorker, get_tts
 from config import config
 from .queue_builder import build_word_list, get_available_dictations
 
@@ -32,7 +32,8 @@ def _inline_schedule(delay_ms: int, fn):
 
 class DictationModule:
     def __init__(self, student_id: str, db: StudentDB,
-                 view=None, scheduler=None, progress: dict | None = None):
+                 view=None, scheduler=None, progress: dict | None = None,
+                 tts: TTSWorker | None = None):
         self.student_id  = student_id
         self.db          = db
         self.view        = view
@@ -49,7 +50,9 @@ class DictationModule:
 
         self._schedule = _wrapped_schedule
         self.today       = datetime.date.today().strftime("%Y-%m-%d")  # ISO: корректная сортировка и единый формат с БД
-        self.tts         = TTSWorker()
+        # Единый TTSWorker на приложение (T-18): свой воркер у диктанта
+        # говорил поверх воркера тренажёра
+        self.tts         = tts if tts is not None else get_tts()
 
         # Прогресс передан заранее (T-17): GUI загрузил его фоновой
         # задачей вместе с ensure_student — второго блокирующего

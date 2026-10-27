@@ -23,7 +23,7 @@ from recognition.braille_table import pin_to_char
 from resources import letters, images, words_for_dict_lower
 from database import StudentDB
 from database.db_worker import DbTask, get_db_worker
-from speech.tts import TTSWorker
+from speech.tts import get_tts
 from core.session import session
 from core.logger import setup_logger
 from config import config
@@ -44,7 +44,7 @@ class TrainerPage(QWidget):
         super().__init__(parent)
         self._navigate = navigate
 
-        self.tts    = TTSWorker()
+        self.tts    = get_tts()
         self.db     = StudentDB()
         self.input  = InputHandler()
         self.modes  = ModeManager(self.tts)

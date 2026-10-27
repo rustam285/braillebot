@@ -31,9 +31,27 @@ class TTSWorker:
 
     def say(self, text: str):
         if self._proc and self._proc.is_alive():
+            # Прерываем предыдущую фразу: под Windows terminate() — это
+            # TerminateProcess, после него join() возвращается почти
+            # мгновенно, так что 0.2 с — верхняя граница, а не регулярная
+            # пауза GUI-потока. join нужен, чтобы не копились дескрипторы
+            # завершённых процессов и дочерний SAPI-процесс не держал
+            # аудиоустройство.
             self._proc.terminate()
-            self._proc.join(timeout=0.5)
+            self._proc.join(timeout=0.2)
         self._proc = multiprocessing.Process(
             target=_tts_process, args=(text,), daemon=True
         )
         self._proc.start()
+
+
+_tts_singleton: TTSWorker | None = None
+
+
+def get_tts() -> TTSWorker:
+    """Единый воркер на приложение: тренажёр и диктант раньше создавали
+    по своему TTSWorker и говорили поверх друг друга."""
+    global _tts_singleton
+    if _tts_singleton is None:
+        _tts_singleton = TTSWorker()
+    return _tts_singleton
