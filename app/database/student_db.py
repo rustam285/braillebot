@@ -107,6 +107,10 @@ class StudentDB:
         Сохраняет итог одного диктанта.
         Вызывается из dictation/module.py когда диктант завершён.
 
+        Повторный диктант того же ученика/дня/названия ПЕРЕЗАПИСЫВАЕТ
+        строку — храним последнюю попытку дня, а не копию (T-19:
+        UNIQUE-констрейнт из db/migrate_unique_results.sql).
+
         Fire-and-forget (T-17): запись уходит в фоновый поток БД и не
         блокирует GUI; ошибки логирует воркер. Вставка результата и
         ошибок — одна задача, т.е. одно соединение и одна транзакция.
@@ -124,11 +128,22 @@ class StudentDB:
                         INSERT INTO dictation_results
                             (student_id, date, dictation_name, errors, grade)
                         VALUES (%s, %s, %s, %s, %s)
+                        ON CONFLICT (student_id, date, dictation_name)
+                        DO UPDATE SET
+                            errors = EXCLUDED.errors,
+                            grade  = EXCLUDED.grade
                         RETURNING id
                         """,
                         (student_id, today, dictation_name, errors, grade),
                     )
+                    # При конфликте RETURNING даёт id СУЩЕСТВУЮЩЕЙ строки:
+                    # сначала убираем ошибки прошлой попытки, затем пишем
+                    # новые (обе операции — в этой же транзакции)
                     result_id = cur.fetchone()[0]
+                    cur.execute(
+                        "DELETE FROM dictation_mistakes WHERE result_id = %s",
+                        (result_id,),
+                    )
                     for word in mistakes:
                         cur.execute(
                             "INSERT INTO dictation_mistakes (result_id, word)"
