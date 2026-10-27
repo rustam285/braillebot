@@ -14,6 +14,7 @@ import psycopg2.pool
 from dotenv import load_dotenv
 import vk_api
 from vk_api.bot_longpoll import VkBotLongPoll, VkBotEventType
+from vk_api.exceptions import ApiError
 from vk_api.keyboard import VkKeyboard, VkKeyboardColor
 from vk_api.utils import get_random_id
 
@@ -350,17 +351,36 @@ def get_state(peer_id: int) -> dict:
 # ─────────────────────────────────────────────
 #  ОТПРАВКА
 # ─────────────────────────────────────────────
+# Транзиентные коды VK API, которые имеют смысл ретраить:
+# 6 — слишком много запросов в секунду, 9 — flood control,
+# 10 — внутренний сбой сервера VK. Остальные (901 «пользователю
+# нельзя писать», 911 «невалидная клавиатура», 913 «сообщение
+# слишком длинное»...) перманентны — повтор ничего не изменит.
+TRANSIENT_API_CODES = {6, 9, 10}
+
+
 def send(vk, peer_id: int, text: str, keyboard: str = None):
     params = dict(peer_id=peer_id, message=text, random_id=get_random_id())
     if keyboard:
         params["keyboard"] = keyboard
-    # Повтор при сбоях (rate-limit VK, сетевые проблемы): потеря части
+    # Повтор ТОЛЬКО транзиентных сбоев (rate-limit VK, сеть): потеря части
     # длинного отчёта хуже, чем задержка в пару секунд
     for attempt in range(1, 4):
         try:
             vk.messages.send(**params)
             return
+        except ApiError as e:
+            if e.code not in TRANSIENT_API_CODES:
+                # Перманентная ошибка: три ретрая с паузами лишь греют лог
+                log.error(f"VK API отклонил сообщение (код {e.code}): {e}")
+                return
+            if attempt == 3:
+                raise
+            log.warning(f"VK временно недоступен (код {e.code}, "
+                        f"попытка {attempt}/3): {e}")
+            time.sleep(2)
         except Exception as e:
+            # Сетевые сбои (timeout, обрыв соединения) транзиентны по природе
             if attempt == 3:
                 raise
             log.warning(f"Отправка не удалась (попытка {attempt}/3): {e}")
@@ -457,6 +477,10 @@ def handle(vk, peer_id: int, text: str):
     if txt == "📊 Сводка по всем":
         msgs = format_global_summary()
         for i, msg in enumerate(msgs):
+            # Пауза между сообщениями: подряд без пауз ловим код 6
+            # (лимит VK ~20 сообщений/с) и ретраим зря
+            if i:
+                time.sleep(0.05)
             send(vk, peer_id, msg, kb_main() if i == len(msgs) - 1 else None)
         return
 
@@ -477,6 +501,9 @@ def handle(vk, peer_id: int, text: str):
         if txt == "📈 Все результаты" and student:
             msgs = format_all_results(student)
             for i, msg in enumerate(msgs):
+                # Та же пауза против rate-limit, что и в сводке по всем
+                if i:
+                    time.sleep(0.05)
                 send(vk, peer_id, msg, kb_back() if i == len(msgs) - 1 else None)
             return
 
