@@ -31,6 +31,23 @@ from PySide6.QtWidgets import QApplication
 
 TEST_STUDENT = "Автопроверка-GUI"
 
+# Ожидание фоновых задач БД-воркера (T-17): локальная база отвечает за
+# доли секунды, запас — на холодный старт pools/psycopg2
+_DB_WAIT_S = 15.0
+
+
+def _wait(app, condition) -> bool:
+    """Крутит цикл событий, пока condition() не станет истинным (идиома
+    tests/test_db_worker.py: сигналы done приходят только в GUI-поток)."""
+    import time as _time
+    start = _time.monotonic()
+    while not condition():
+        if _time.monotonic() - start > _DB_WAIT_S:
+            return False
+        app.processEvents()
+        _time.sleep(0.02)
+    return True
+
 
 def main() -> int:
     app = QApplication([])
@@ -87,7 +104,10 @@ def main() -> int:
     check("экран ввода кода", tp.waiting_for_student_id)
     tp.id_edit.setText(TEST_STUDENT)
     tp._confirm_student_id()
-    check("режим диктанта активен", tp.dictation_module is not None)
+    # Старт диктанта асинхронный (T-17): dictation_module появляется
+    # по сигналу done от БД-воркера — ждём, прокачивая цикл событий
+    check("режим диктанта активен",
+          _wait(app, lambda: tp.dictation_module is not None))
 
     import psycopg2
     from config import config
@@ -101,9 +121,10 @@ def main() -> int:
     check("dictation_queue построен",
           tp.dictation_module.dictation_queue is not None)
 
-    # 4. Админ-панель читает список из БД
+    # 4. Админ-панель читает список из БД (reload асинхронный — T-17)
     from gui.admin_panel import AdminPanel
     panel = AdminPanel()
+    _wait(app, lambda: panel.model._rows)   # done → set_rows
     rows = panel.model._rows
     check(f"админ-панель видит учеников ({len(rows)})", len(rows) >= 1)
     check("тестовый ученик в списке",
@@ -115,6 +136,10 @@ def main() -> int:
     cur.close()
     conn.close()
     print("   [OK]  тестовый ученик удалён из БД")
+
+    # Аккуратная остановка БД-воркера (иначе QThread уничтожается живым)
+    from database.db_worker import shutdown_db_worker
+    shutdown_db_worker()
 
     print()
     if failures:
