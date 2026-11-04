@@ -124,3 +124,20 @@ coll = COLLECT(
     upx_exclude=[],
     name='BrailleBot',
 )
+
+# Установщик драйвера CH340 рядом с exe (НЕ в _internal — datas PyInstaller
+# кладёт именно туда, а школьный техник должен видеть bat глазами):
+# без этого драйвера Windows не создаёт COM-порт для матрицы герконов
+# (клоны Arduino на чипе CH340, код устройства 28). Драйвер ставится на
+# ПК один раз, поэтому рядом с приложением, а не внутрь него.
+import os
+import shutil
+
+from PyInstaller.config import CONF
+
+_dist_dir = os.path.join(CONF['distpath'], 'BrailleBot')
+os.makedirs(os.path.join(_dist_dir, 'driver'), exist_ok=True)
+shutil.copy2('install_arduino_driver.bat',
+             os.path.join(_dist_dir, 'install_arduino_driver.bat'))
+shutil.copy2(os.path.join('driver', 'CH341SER.ZIP'),
+             os.path.join(_dist_dir, 'driver', 'CH341SER.ZIP'))
