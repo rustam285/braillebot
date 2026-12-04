@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QMainWindow, QStackedWidget
 from audio import stop_all
 from config import config
 from core.logger import setup_logger
-from .pages import MenuPage, TrainerPage, ArduinoPage
+from .pages import MenuPage, TrainerPage, ArduinoPage, MathPage
 from .admin_panel import AdminPanel
 
 logger = setup_logger(__name__)
@@ -47,8 +47,10 @@ class MainWindow(QMainWindow):
             mode=mode if mode in ("free", "dictation") else "free",
         )
         self.arduino_page = ArduinoPage(self.navigate)
+        self.math_page    = MathPage(self.navigate)
 
-        for page in (self.menu_page, self.trainer_page, self.arduino_page):
+        for page in (self.menu_page, self.trainer_page, self.math_page,
+                      self.arduino_page):
             self.stack.addWidget(page)
 
         # Стартовая страница (main.py --mode free/dictation/menu)
@@ -69,6 +71,9 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentWidget(self.trainer_page)
             self.trainer_page._apply_mode(mode)
             self.trainer_page.setFocus()
+        elif name == "math":
+            self.stack.setCurrentWidget(self.math_page)
+            self.math_page.setFocus()
         elif name == "arduino":
             self.stack.setCurrentWidget(self.arduino_page)
             self.arduino_page.setFocus()
@@ -102,4 +107,11 @@ class MainWindow(QMainWindow):
         if arduino.reader:
             arduino.reader.close()
             arduino.reader = None
+        # Экран «Математика» держит свою копию serial-порта (poll-цикл
+        # матрицы) — закрываем и её
+        math_pg = self.math_page
+        math_pg.poll_timer.stop()
+        if math_pg.reader:
+            math_pg.reader.close()
+            math_pg.reader = None
         super().closeEvent(event)
