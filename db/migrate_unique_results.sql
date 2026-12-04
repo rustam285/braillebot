@@ -37,6 +37,9 @@ DELETE FROM dictation_results a USING dictation_results b
 
 -- 2. Запрет новых дублей (ON CONFLICT в save_result опирается на этот
 -- constraint). Идемпотентно: существующий constraint не ошибка.
+-- UNIQUE-констрейнт реализован индексом с тем же именем, поэтому
+-- повторный ADD падает либо duplicate_object (констрейнт), либо
+-- duplicate_table (индекс, 42P07) — ловим оба.
 DO $$
 BEGIN
     ALTER TABLE dictation_results
@@ -44,6 +47,7 @@ BEGIN
       UNIQUE (student_id, date, dictation_name);
 EXCEPTION
     WHEN duplicate_object THEN NULL;   -- constraint уже добавлен ранее
+    WHEN duplicate_table  THEN NULL;   -- его индекс уже существует
 END $$;
 
 -- Проверка после выполнения: дублей быть не должно.
