@@ -212,18 +212,21 @@ class TrainerPage(QWidget):
             self.mode_label.setText("Свободный набор")
 
     def _update_hint(self):
-        # «Отправить слово» — только в диктанте: в свободном наборе
-        # проверять слово нечем, а прослушать его можно и без этого (Д-21)
+        # «.» в диктанте повторяет озвучку диктуемого слова (Этап 2,
+        # ТЗ §1), в свободном наборе читает набранное слово;
+        # «Отправить слово» — только в диктанте (Д-21)
+        period = ("повторить слово" if session.mode == "dictation"
+                  else "прослушать слово")
         if self.modes.name == "horizontal":
             self.hint_label.setText(
                 "Enter — добавить букву  |  Backspace — удалить  |  Esc — сбросить точки\n"
-                "G — прослушать букву  |  H — прослушать слово  |  Tab — сменить раскладку"
-                + (self._submit_hint("  |  - (numpad) — отправить слово"))
+                f"G — прослушать букву  |  H — {period}  |  Tab — сменить раскладку"
+                + self._submit_hint("  |  - (numpad) — отправить слово")
             )
         else:
             self.hint_label.setText(
                 "Numpad + — добавить букву  |  Backspace — удалить  |  Esc — сбросить точки\n"
-                "Numpad Enter — прослушать букву  |  Numpad . — прослушать слово  |  Tab — раскладка"
+                f"Numpad Enter — прослушать букву  |  Numpad . — {period}  |  Tab — раскладка"
                 + self._submit_hint("  |  Numpad − — отправить слово")
             )
 
@@ -351,6 +354,15 @@ class TrainerPage(QWidget):
         else:
             self.tts.say(text)
 
+    def _listen_word(self):
+        """«.» — прослушивание (Этап 2, ТЗ §1). В диктанте это повтор
+        ОЗВУЧКИ диктуемого слова без списания попытки; в свободном
+        наборе — чтение набранного слова (как раньше)."""
+        if session.mode == "dictation" and self.dictation_module is not None:
+            self.dictation_module.repeat_word()
+        else:
+            self._speak_word()
+
     def word_text(self) -> str:
         return self.word_view.text()
 
@@ -411,7 +423,7 @@ class TrainerPage(QWidget):
             elif name == "g":
                 self._preview_letter(self.input.pin)
             elif name == "h":
-                self._speak_word()
+                self._listen_word()
             elif name == "kp_minus":
                 self._submit_word()
         else:
@@ -424,7 +436,7 @@ class TrainerPage(QWidget):
                 self._add_letter(self.input.pin); self.input.reset()
                 self.dots.clear_dots()
             elif name == "kp_period":
-                self._speak_word()
+                self._listen_word()
             elif name == "kp_minus":
                 self._submit_word()
             elif name == "kp_0":

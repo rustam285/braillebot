@@ -286,3 +286,86 @@ class TestSubmitWord:
 
         session.mode = "free"
         page._update_hint()
+
+
+class TestPeriodInDictation:
+    """Этап 2, ТЗ §1: «.» в диктанте повторяет озвучку диктуемого слова
+    (без списания попытки), в свободном наборе читает набранное."""
+
+    def test_free_mode_period_reads_typed_word(self, page, monkeypatch):
+        # свободный набор: прежнее поведение (П-23)
+        from core.session import session
+        session.mode = "free"
+        spoken = []
+        monkeypatch.setattr(page, "_speak_word",
+                            lambda: spoken.append("speak"))
+
+        class _Mod:
+            def repeat_word(self):
+                spoken.append("repeat")
+
+        page.dictation_module = _Mod()
+        try:
+            press(page, Qt.Key.Key_Period, ".")
+            assert spoken == ["speak"]
+        finally:
+            page.dictation_module = None
+
+    def test_dictation_period_repeats_dictated_word(self, page, monkeypatch):
+        from core.session import session
+        session.mode = "dictation"
+        spoken = []
+        monkeypatch.setattr(page, "_speak_word",
+                            lambda: spoken.append("speak"))
+
+        class _Mod:
+            def repeat_word(self):
+                spoken.append("repeat")
+
+        page.dictation_module = _Mod()
+        try:
+            press(page, Qt.Key.Key_Period, ".")
+            assert spoken == ["repeat"], \
+                "в диктанте «.» повторяет диктуемое слово, а не набранное"
+        finally:
+            page.dictation_module = None
+            session.mode = "free"
+
+    def test_horizontal_h_repeats_in_dictation(self, page, monkeypatch):
+        # «Перкинс»: та же маршрутизация через клавишу H
+        from core.session import session
+        session.mode = "dictation"
+        spoken = []
+        monkeypatch.setattr(page, "_speak_word",
+                            lambda: spoken.append("speak"))
+
+        class _Mod:
+            def repeat_word(self):
+                spoken.append("repeat")
+
+        page.dictation_module = _Mod()
+        try:
+            page.modes.set_by_name("horizontal")
+            press(page, Qt.Key.Key_H, "h", NO)
+            assert spoken == ["repeat"]
+        finally:
+            page.dictation_module = None
+            session.mode = "free"
+
+    def test_hint_period_word_differs_by_mode(self, page):
+        # подсказка: в свободном наборе «.» прослушивает набранное,
+        # в диктанте — повторяет диктуемое
+        from core.session import session
+
+        session.mode = "free"
+        page._update_hint()
+        assert "прослушать слово" in page.hint_label.text()
+        assert "повторить слово" not in page.hint_label.text()
+
+        session.mode = "dictation"
+        page._update_hint()
+        assert "повторить слово" in page.hint_label.text()
+        assert "прослушать слово" not in page.hint_label.text()
+
+        session.mode = "free"
+        page._update_hint()

@@ -46,6 +46,17 @@ class FakeDB:
         self.saved.append(kwargs)
 
 
+class FakeTTS:
+    """Заглушка синтеза речи: фразы диктанта («Правильно: …», «Ваша
+    оценка N») пишутся в список вместо реального SAPI-процесса."""
+
+    def __init__(self):
+        self.said = []
+
+    def say(self, text):
+        self.said.append(text)
+
+
 class FakeView:
     def __init__(self):
         self.clears = 0
@@ -67,8 +78,9 @@ def dictation(audio_log):
     sched = FakeScheduler()
     db = FakeDB()
     view = FakeView()
-    mod = DictationModule("Тест", db, view=view, scheduler=sched)
-    return mod, sched, db, view, audio_log
+    tts = FakeTTS()
+    mod = DictationModule("Тест", db, view=view, scheduler=sched, tts=tts)
+    return mod, sched, db, view, tts, audio_log
 
 
 def _play_word(mod, sched):
@@ -92,7 +104,7 @@ def _answer_dictation(mod, sched):
 
 class TestAnnouncements:
     def test_initial_dictation_announced(self, dictation):
-        mod, sched, _, _, alog = dictation
+        mod, sched, _, _, _, alog = dictation
         mod.next_letter()
         assert mod.current_letter == "Начальный диктант"
         # прозвучало объявление начального диктанта (сразу, без задержки)
@@ -101,7 +113,7 @@ class TestAnnouncements:
         assert [d for d, _ in sched.steps] == [5500]
 
     def test_letter_dictation_announces_letter(self, dictation):
-        mod, sched, _, _, alog = dictation
+        mod, sched, _, _, _, alog = dictation
         mod.next_letter()
         _answer_dictation(mod, sched)   # полностью проходим «Начальный»
         assert mod.current_letter == "У"
@@ -113,7 +125,7 @@ class TestAnnouncements:
 
 class TestWordFlow:
     def test_word_pipeline_delays(self, dictation):
-        mod, sched, _, _, alog = dictation
+        mod, sched, _, _, _, alog = dictation
         mod.next_letter()
         # 5500 → (наберите слово) 2500 → звук слова
         sched.run_next()
@@ -123,13 +135,13 @@ class TestWordFlow:
         assert mod.current_word in alog[-1].path
 
     def test_initial_words_order_deterministic(self, dictation):
-        mod, sched, _, _, _ = dictation
+        mod, sched, _, _, _, _ = dictation
         mod.next_letter()
         sched.run_all()
         assert mod.current_word in INITIAL_WORDS
 
     def test_correct_word_plays_right(self, dictation):
-        mod, sched, _, view, alog = dictation
+        mod, sched, _, view, _, alog = dictation
         mod.next_letter()
         sched.run_all()
         mod.check_word(mod.current_word)
@@ -137,7 +149,7 @@ class TestWordFlow:
         assert view.clears == 1
 
     def test_wrong_word_records_mistake(self, dictation):
-        mod, sched, db, _, alog = dictation
+        mod, sched, db, _, tts, alog = dictation
         mod.next_letter()
         sched.run_all()
         # в mistakes сохраняется ЭТАЛОННОЕ слово, которое не смог набрать
@@ -146,26 +158,54 @@ class TestWordFlow:
         mod.check_word(expected + "чпок")
         assert "неправильно" in alog[-1].path
         mod.check_word("стоп")
+        # одна неудачная попытка, затем «стоп»: слово решено не с первой
+        # (errors +1), но решено за 3 попытки (unsolved = 0); выход
+        # досрочный — completed = false; n = 1 решено → оценка «5»
         assert db.saved[-1]["errors"] == 1
         assert db.saved[-1]["mistakes"] == [expected]
-        assert db.saved[-1]["grade"] == 9
+        assert db.saved[-1]["unsolved"] == 0
+        assert db.saved[-1]["completed"] is False
+        assert db.saved[-1]["grade"] == 5
+        sched.run_all()   # отложенная фраза оценки (после «завершён»)
+        assert tts.said == ["Ваша оценка 5"]
 
 
 class TestStopAndFinish:
     def test_stop_saves_and_finishes(self, dictation):
-        mod, sched, db, view, alog = dictation
+        mod, sched, db, view, tts, alog = dictation
         mod.next_letter()
         sched.run_all()
+        mod.check_word(mod.current_word)   # решаем первое слово
         mod.check_word("стоп")
         assert "диктант завершён" in alog[-1].path
         assert db.saved and db.saved[0]["dictation_name"] == "Начальный диктант"
+        # досрочный выход: completed = false, решено 1 из 1 → «5»
+        assert db.saved[0]["completed"] is False
+        assert db.saved[0]["grade"] == 5
+        sched.run_all()   # отложенная фраза оценки (после «завершён»)
+        assert tts.said == ["Ваша оценка 5"]
         assert mod.current_letter is None
         assert mod.current_word is None
         assert view.clears >= 1
 
+    def test_stop_before_first_answer_saves_nothing(self, dictation):
+        # Этап 2, ТЗ §1: при n = 0 результат не сохраняется — диктант
+        # останется доступным сегодня (план этапа 0, вопрос 11)
+        mod, sched, db, view, tts, alog = dictation
+        mod.next_letter()
+        sched.run_all()
+        mod.check_word("стоп")
+        assert "диктант завершён" in alog[-1].path
+        assert db.saved == []
+        assert tts.said == []   # оценивать нечего
+        assert "Начальный диктант" not in (
+            mod.student_data[mod.student_id][mod.today]
+        )
+        assert view.clears >= 1
+
     def test_all_dictations_exhausted(self, dictation):
         from dictionaries import letters_for_dictations
-        mod, sched, db, _, alog = dictation
+        mod, sched, db, _, tts, alog = dictation
         mod.next_letter()
         for _ in range(len(letters_for_dictations) + 1):
             if mod.current_letter is None:
@@ -176,13 +216,152 @@ class TestStopAndFinish:
         assert "завершён" in alog[-1].path
         # каждый диктант из словаря сохранён в БД, порядок педагогический
         assert [s["dictation_name"] for s in db.saved] == letters_for_dictations
+        # каждый диктант пройден полностью: completed = true
+        assert all(s["completed"] is True for s in db.saved)
+        # оценка каждого диктанта озвучена (все слова решены с первой
+        # попытки → «5» для каждого)
+        assert tts.said == ["Ваша оценка 5"] * len(letters_for_dictations)
+
+
+class TestThreeAttempts:
+    """Этап 2, ТЗ §1: 3 попытки на слово, счётчики, озвучка правильного
+    ответа после третьей неудачи, повтор слова без списания попытки."""
+
+    def test_solved_on_second_attempt(self, dictation):
+        # решено со 2-й: errors +1 (не с первой), unsolved +0
+        mod, sched, db, _, tts, alog = dictation
+        mod.next_letter()
+        sched.run_all()
+        word = mod.current_word
+        mod.check_word(word + "чпок")     # неудача 1
+        sched.run_next()                  # автоповтор слова после неудачи
+        assert word in alog[-1].path      # то же слово прозвучало снова
+        mod.check_word(word)              # решено со 2-й попытки
+        assert "правильно" in alog[-1].path
+        assert mod._current_result["words"] == 1   # n: одно отвеченное слово
+        mod.check_word("стоп")
+        assert db.saved[-1]["errors"] == 1
+        assert db.saved[-1]["unsolved"] == 0
+        assert db.saved[-1]["mistakes"] == [word]
+        assert db.saved[-1]["grade"] == 5
+
+    def test_three_failures_solve_next_word(self, dictation):
+        # не решено за 3 попытки: errors +1, unsolved +1, правильный
+        # ответ озвучен, переход к следующему слову
+        mod, sched, db, _, tts, alog = dictation
+        mod.next_letter()
+        sched.run_all()
+        word = mod.current_word
+        for _ in range(3):
+            mod.check_word(word + "чпок")
+        assert mod.current_word is None   # слово закрыто
+        assert "неправильно" in alog[-1].path
+        sched.run_all()   # автоповторы → «Правильно: …» → следующее слово
+        assert tts.said == [f"Правильно: {word}"]
+        assert mod.current_word is not None
+        assert mod.current_word != word
+        assert mod._attempts == 0         # у нового слова попытки целы
+        mod.check_word("стоп")
+        assert db.saved[-1]["errors"] == 1
+        assert db.saved[-1]["unsolved"] == 1
+        assert db.saved[-1]["mistakes"] == [word]
+        assert db.saved[-1]["grade"] == 2   # n = 1, решено 0 → «2»
+        assert db.saved[-1]["completed"] is False
+        sched.run_all()   # отложенная фраза оценки (после «завершён»)
+        assert tts.said == [f"Правильно: {word}", "Ваша оценка 2"]
+
+    def test_mistakes_have_no_duplicates(self, dictation):
+        # слово записывается в mistakes ОДИН раз — и когда решено позже,
+        # и когда не решено вовсе (ТЗ §1)
+        mod, sched, db, _, tts, alog = dictation
+        mod.next_letter()
+        sched.run_all()
+        word = mod.current_word
+        mod.check_word(word + "чпок")    # неудача 1 — слово в mistakes
+        mod.check_word(word + "ыыы")     # неудача 2
+        mod.check_word(word + "ъъъ")     # неудача 3 — не решено
+        sched.run_all()                  # «Правильно: …», следующее слово
+        mod.check_word("стоп")
+        assert db.saved[-1]["mistakes"] == [word]
+        assert db.saved[-1]["errors"] == 1
+        assert db.saved[-1]["unsolved"] == 1
+
+    def test_repeat_by_period_does_not_spend_attempt(self, dictation):
+        # «.» повторяет слово и не списывает попытку: после повтора у
+        # ученика те же 3 попытки, слово всё ещё решаемо
+        mod, sched, db, _, tts, alog = dictation
+        mod.next_letter()
+        sched.run_all()
+        word = mod.current_word
+        mod.check_word(word + "чпок")    # неудача 1
+        mod.repeat_word()                # повтор по «.»
+        assert word in alog[-1].path
+        assert mod._attempts == 1        # попытка не списана
+        sched.run_next()                 # автоповтор гасится (epoch)
+        mod.check_word(word + "ыыы")    # неудача 2 (не 3-я!)
+        assert mod._attempts == 2
+        mod.check_word(word)             # решено с третьей попытки
+        assert "правильно" in alog[-1].path
+        mod.check_word("стоп")
+        assert db.saved[-1]["unsolved"] == 0
+        assert db.saved[-1]["errors"] == 1
+        assert db.saved[-1]["grade"] == 5   # n=1 решено → «5»
+
+    def test_full_dictation_grade_by_solved_share(self, dictation):
+        # полный диктант из 10 слов: 8 решено с первой, 2 не решено
+        # за 3 попытки → c = 8/10 → «4»; completed = true
+        mod, sched, db, _, tts, alog = dictation
+        mod.next_letter()
+        sched.run_all()
+        # первое слово уже прозвучало из исходной очереди — замещаем
+        # остаток (9 слов) детерминированным набором
+        words = list(INITIAL_WORDS)
+        mod.word_queue = iter(words[1:])
+        for i, w in enumerate(words):
+            mod.current_word = w
+            mod._attempts = 0
+            if i < 8:
+                mod.check_word(w)        # решено с первой попытки
+            else:
+                for _ in range(3):
+                    mod.check_word(w + "чпок")   # три неудачи
+                sched.run_all()          # повторы, «Правильно: …», переход
+        sched.run_all()                  # конец диктанта: оценка, переход
+        assert db.saved[-1]["errors"] == 2
+        assert db.saved[-1]["unsolved"] == 2
+        assert db.saved[-1]["grade"] == 4
+        assert db.saved[-1]["completed"] is True
+        assert "Ваша оценка 4" in tts.said
+
+    def test_yo_words_use_shared_comparator(self, dictation):
+        # слова на букву Ё: «елка» ≠ «ёлка» (компаратор без ё→е), но
+        # регистр не важен
+        mod, sched, db, _, tts, alog = dictation
+        mod.next_letter()
+        sched.run_all()
+        mod.word_queue = iter(["ёлка", "мёд"])
+        mod.current_word = "ёлка"
+        mod._attempts = 0
+        mod.check_word("елка")           # е вместо ё — неудача
+        assert mod._attempts == 1
+        mod.check_word("ЁЛКА")           # регистр не важен — решено
+        assert "правильно" in alog[-1].path
+        mod.current_word = "мёд"
+        mod._attempts = 0
+        mod.check_word("Мёд")            # заглавная М — та же буква
+        assert "правильно" in alog[-1].path
+        mod.check_word("стоп")
+        assert db.saved[-1]["errors"] == 1
+        assert db.saved[-1]["unsolved"] == 0
+        assert db.saved[-1]["grade"] == 5   # 2 из 2 решено
+        assert db.saved[-1]["mistakes"] == ["ёлка"]
 
 
 class TestShutdown:
     """QA T-07: уход со страницы отменяет будущие шаги диктанта."""
 
     def test_shutdown_cancels_pending_sounds(self, dictation):
-        mod, sched, _, _, alog = dictation
+        mod, sched, _, _, _, alog = dictation
         mod.next_letter()           # объявление прозвучало, шаги слов запланированы
         assert alog and sched.steps
         mod.shutdown()              # уход со страницы тренажёра
@@ -190,7 +369,7 @@ class TestShutdown:
         assert len(alog) == 1       # ни один звук диктанта больше не прозвучал
 
     def test_no_new_steps_after_shutdown(self, dictation):
-        mod, sched, _, _, _ = dictation
+        mod, sched, _, _, _, _ = dictation
         mod.shutdown()
         mod.next_letter()
         assert sched.steps == []

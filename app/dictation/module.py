@@ -16,6 +16,7 @@ import time
 
 from audio import play_sound
 from audio.sounds import sounds, S
+from core.answers import MAX_ATTEMPTS, compute_grade, is_correct
 from dictionaries import letter_code_map
 from resources.loader import words_for_dict, letters
 from database import StudentDB
@@ -62,6 +63,12 @@ class DictationModule:
         self.current_letter: str | None = None
         self.current_word:   str | None = None
         self._word_epoch     = 0   # счётчик слов: отменяет устаревшие таймеры
+        # Этап 2: 3 попытки на слово, счётчики результата и отмена
+        # запланированных шагов цепочки при завершении
+        self._attempts       = 0   # неудачные попытки текущего слова (0..2)
+        self._words_pending  = False   # в диктанте есть незачитанные слова
+        self._result_grade_announced = False   # оценка диктанта уже озвучена
+        self._flow           = 0   # +1 в _finish(): гасит шаги цепочки
         self.word_queue                 = None
         self.words_history: list        = []
         self._current_result: dict | None = None
@@ -87,17 +94,32 @@ class DictationModule:
     def _save_current_dictation(self):
         if self.current_letter is None or self._current_result is None:
             return
+        result = self._current_result
+        if result["words"] == 0:
+            # Этап 2, ТЗ §1: досрочный выход до первого ответа — при n = 0
+            # результат не сохраняется (диктант останется доступным сегодня)
+            self._current_result = None
+            return
+        grade = self._result_grade(result)
         self.db.save_result(
             student_id     = self.student_id,
             dictation_name = self.current_letter,
-            errors         = self._current_result["errors"],
-            mistakes       = self._current_result["mistakes"],
-            grade          = self._current_result["grade"],
+            errors         = result["errors"],
+            mistakes       = result["mistakes"],
+            grade          = grade,
+            unsolved       = result["unsolved"],
+            completed      = result["completed"],
         )
         self.student_data[self.student_id][self.today][self.current_letter] = (
             self._current_result.copy()
         )
         self._current_result = None
+
+    @staticmethod
+    def _result_grade(result: dict) -> int:
+        """Оценка 2..5 (ТЗ §2): c = решено = n − unsolved, пороги 90/70/50."""
+        return compute_grade(result["words"] - result["unsolved"],
+                             result["words"])
 
     # ── Навигация ─────────────────────────────────────────────────
     def clear_win(self):
@@ -105,7 +127,8 @@ class DictationModule:
             self.view.clear_view()
 
     def _begin_words(self, words: list):
-        self.word_queue = iter(words)
+        self.word_queue     = iter(words)
+        self._words_pending = True
         self.next_word()
 
     def next_letter(self):
@@ -115,7 +138,12 @@ class DictationModule:
             words                = build_word_list(
                 self.current_letter, self.words_history
             )
-            self._current_result = {"errors": 0, "mistakes": [], "grade": 10}
+            # Этап 2: оценка не хранится в результате — вычисляется по
+            # words/unsolved на сохранении; completed=False только при
+            # досрочном выходе («стоп» среди незачитанных слов)
+            self._current_result = {"errors": 0, "mistakes": [], "unsolved": 0,
+                                    "words": 0, "completed": True}
+            self._result_grade_announced = False
 
             if self.current_letter == "Начальный диктант":
                 play_sound(sounds[S.ANNOUNCE_INIT])
@@ -141,10 +169,16 @@ class DictationModule:
     def _finish(self):
         self.clear_win()
         play_sound(sounds[S.DONE])
-        self.current_letter    = None
-        self.current_word      = None
-        self._current_result   = None
-        self.word_queue        = None
+        # Этап 2: завершение гасит запланированные шаги цепочки (повтор
+        # слова после неудачи, «Правильно: …», «Ваша оценка N», переход к
+        # следующему слову/диктанту) — раньше они могли прозвучать после
+        # «диктант завершён»
+        self._flow           += 1
+        self._words_pending   = False
+        self.current_letter   = None
+        self.current_word     = None
+        self._current_result  = None
+        self.word_queue       = None
 
     def shutdown(self):
         """Отменяет будущие шаги диктанта (вызывается при уходе со страницы)."""
@@ -157,26 +191,70 @@ class DictationModule:
         try:
             word = next(self.word_queue)
             self.current_word = word
+            self._attempts    = 0
             self._word_epoch += 1
             epoch = self._word_epoch
+            flow  = self._flow
 
-            def _say_word_command(word=word, epoch=epoch):
+            def _say_word_command(word=word, epoch=epoch, flow=flow):
+                if self._flow != flow:
+                    return   # «стоп»/завершение успели прозвучать
                 play_sound(sounds[S.TYPE_WORD])
-                def _play(word=word, epoch=epoch):
-                    if self._word_epoch == epoch and word in words_for_dict:
+                def _play(word=word, epoch=epoch, flow=flow):
+                    if (self._word_epoch == epoch and self._flow == flow
+                            and word in words_for_dict):
                         play_sound(words_for_dict[word])
                 self._schedule(config.DELAY_BEFORE_WORD, _play)
 
             self._schedule(config.DELAY_AFTER_SOUND, _say_word_command)
 
         except StopIteration:
+            # все слова диктанта зачитаны и отвечены: оценка озвучивается
+            # сразу после результата последнего слова (Этап 2, ТЗ §2),
+            # следующий диктант — после паузы, чтобы фраза дозвучала
+            self._words_pending = False
+            self._finish_dictation()
+
+    def _finish_dictation(self):
+        """Конец одного диктанта (все слова отвечены): «Ваша оценка N»
+        и переход к следующему диктанту цепочки."""
+        grade = self._result_grade(self._current_result)
+        epoch = self._flow
+
+        def _say_grade(epoch=epoch):
+            if self._flow == epoch:
+                self.say_phrase(f"Ваша оценка {grade}")
+                self._result_grade_announced = True
+
+        self._schedule(config.DELAY_REVEAL_WORD, _say_grade)
+        self._schedule(
+            config.DELAY_REVEAL_WORD + config.DELAY_AFTER_SOUND,
+            lambda: self._continue_chain(epoch),
+        )
+
+    def _continue_chain(self, epoch):
+        # «стоп» успел завершить диктант — цепочку не продолжаем
+        if self._flow == epoch and self._current_result is not None:
             self.next_letter()
 
+    def repeat_word(self):
+        """Повтор озвучки текущего слова по «.» — без списания попытки
+        (Этап 2, ТЗ §1). Отложенный анонс слова отменяется — повтор не
+        дублируется; пустое состояние озвучивается (Д-9: молчание для
+        незрячего неотличимо от зависания)."""
+        word = self.current_word
+        if not word:
+            self.say_phrase("Слово ещё не прозвучало")
+            return
+        self._word_epoch += 1
+        if word in words_for_dict:
+            play_sound(words_for_dict[word])
+        else:
+            self.say_phrase(word)
 
     def check_word(self, user_word: str):
         if user_word.lower() == "стоп":
-            self._save_current_dictation()
-            self._finish()
+            self._stop()
             return
 
         if not self.current_word:
@@ -187,23 +265,87 @@ class DictationModule:
             play_sound(sounds[S.TYPE_WORD])   # «наберите слово»
             return
 
-        # Сравнение без учёта регистра: тренажёр передаёт слово
-        # в нижнем регистре, а в словаре есть слова с заглавной буквой
-        # («Тома», «Дима») — раньше они всегда засчитывались как ошибка
-        if user_word.lower() == self.current_word.lower():
+        result = self._current_result
+        if result is not None and self._attempts == 0:
+            result["words"] += 1      # n: дан ответ на новое слово
+
+        # Единый компаратор (Этап 2, ТЗ §2.2): без учёта регистра,
+        # «ё» и «е» — разные буквы
+        if is_correct(user_word, self.current_word):
             play_sound(sounds[S.RIGHT])
-        else:
-            play_sound(sounds[S.WRONG])
-            self._record_mistake(self.current_word)
+            self.clear_win()
+            self.next_word()
+            return
 
+        self._attempts += 1
+        if result is not None and self._attempts == 1:
+            self._record_hard_word(self.current_word)
+
+        play_sound(sounds[S.WRONG])
         self.clear_win()
-        self.next_word()
 
-    def _record_mistake(self, word: str):
+        if self._attempts >= MAX_ATTEMPTS:
+            # третья неудача: слово не решено; озвучиваем правильный
+            # ответ и переходим к следующему слову (Этап 2, ТЗ §1)
+            word  = self.current_word
+            epoch = self._flow
+            self.current_word = None
+            if result is not None:
+                result["unsolved"] += 1
+
+            def _say_answer(epoch=epoch):
+                if self._flow == epoch:
+                    self.say_phrase(f"Правильно: {word}")
+
+            def _advance(epoch=epoch):
+                if self._flow == epoch:
+                    self.next_word()
+
+            self._schedule(config.DELAY_REVEAL_WORD, _say_answer)
+            self._schedule(
+                config.DELAY_REVEAL_WORD + config.DELAY_AFTER_SOUND, _advance,
+            )
+        else:
+            # попытки остались: повтор того же слова — автоповтор после
+            # неудачи (решение владельца), «.» — внеочередной повтор;
+            # повтор не списывает попытку. Гасится «стоп» (flow) и
+            # повтором по «.» (word_epoch — слова не дублируются)
+            word  = self.current_word
+            epoch = self._word_epoch
+            flow  = self._flow
+
+            def _repeat(word=word, epoch=epoch, flow=flow):
+                if self._word_epoch == epoch and self._flow == flow:
+                    if word in words_for_dict:
+                        play_sound(words_for_dict[word])
+                    else:
+                        self.say_phrase(word)
+
+            self._schedule(config.DELAY_REVEAL_WORD, _repeat)
+
+    def _stop(self):
+        """«стоп» — досрочный выход (Этап 2, ТЗ §1): результат текущего
+        диктанта сохраняется с completed=false; при n = 0 не сохраняется;
+        оценка озвучивается сразу после «диктант завершён», если ещё не
+        прозвучала (естественное завершение диктанта уже озвучило её)."""
+        result    = self._current_result
+        save_grade = None
+        if result is not None and result["words"] > 0:
+            result["completed"] = not self._words_pending
+            save_grade = self._result_grade(result)
+        self._save_current_dictation()
+        self._finish()
+        if save_grade is not None and not self._result_grade_announced:
+            grade = save_grade
+            self._schedule(config.DELAY_GRADE_ANNOUNCE,
+                           lambda: self.say_phrase(f"Ваша оценка {grade}"))
+
+    def _record_hard_word(self, word: str):
+        """Слово вызвало трудность: не решено с первой попытки (Этап 2,
+        ТЗ §1). Записывается ОДИН раз — и если решено позже, и если нет;
+        в рамках одного результата дублей нет."""
         if self._current_result is None:
             return
         self._current_result["errors"] += 1
-        self._current_result["mistakes"].append(word)
-        self._current_result["grade"] = max(
-            1, self._current_result["grade"] - 1
-        )
+        if word not in self._current_result["mistakes"]:
+            self._current_result["mistakes"].append(word)
