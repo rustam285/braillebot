@@ -70,7 +70,9 @@ def main() -> int:
     check("возврат в меню", w.stack.currentWidget() is w.menu_page)
 
     # 1b. Enter активирует сфокусированную кнопку меню (регрессия:
-    #     в Qt Enter без default-кнопки ничего не делал — отчёт пользователя)
+    #     в Qt Enter без default-кнопки ничего не делал — отчёт пользователя).
+    #     После этапа 1: кнопка 1 — Цифровая клавиатура, матрица — кнопка 4
+    #     (меню перегруппировано, сдвиг зафиксирован в TESTING.md)
     from PySide6.QtWidgets import QPushButton
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QKeyEvent
@@ -80,7 +82,14 @@ def main() -> int:
     w.menu_page.keyPressEvent(QKeyEvent(
         QEvent.Type.KeyPress, Qt.Key.Key_Return,
         Qt.KeyboardModifier.NoModifier, "\r"))
-    check("Enter на кнопке 1 открывает матрицу",
+    check("Enter на кнопке 1 открывает тренажёр",
+          w.stack.currentWidget() is w.trainer_page)
+    w.navigate("menu")
+    buttons[3].setFocus()
+    w.menu_page.keyPressEvent(QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Return,
+        Qt.KeyboardModifier.NoModifier, "\r"))
+    check("Enter на кнопке 4 открывает матрицу (сдвиг меню, этап 1)",
           w.stack.currentWidget() is w.arduino_page)
     w.navigate("menu")
 
