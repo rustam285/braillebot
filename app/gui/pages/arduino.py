@@ -15,9 +15,11 @@ from PySide6.QtWidgets import (
 )
 
 from audio import play_sound
+from audio.sounds import sounds, S
 from input_modes.arduino_input import ArduinoReader
 from recognition import recognize
 from resources import letters
+from speech.tts import get_tts
 from config import config
 
 
@@ -28,6 +30,9 @@ class ArduinoPage(QWidget):
         super().__init__(parent)
         self._navigate = navigate
         self.reader: ArduinoReader | None = None
+        # Не-буква озвучивается фразой (находка этапа 0: раньше метка
+        # молча гасла — для незрячего тихий отказ неотличим от зависания)
+        self.tts = get_tts()
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 16, 24, 12)
@@ -139,7 +144,13 @@ class ArduinoPage(QWidget):
                 play_sound(letters[pin].sound)
             self.letter_label.setText(f"Буква {letter}")
         else:
+            # Не-буква (комбинация вне таблицы Брайля): общее поведение
+            # как в тренажёре (П-24) — звук ошибки + фраза + сброс
+            # подсветки отвергнутого набора; экран остаётся буквенным
+            play_sound(sounds[S.WRONG])
+            self.tts.say("Неправильно набрана буква")
             self.letter_label.setText("")
+            self.dots.clear_dots()
 
     # ── Жизненный цикл страницы ───────────────────────────────────
     def showEvent(self, event):
