@@ -31,6 +31,17 @@ def binary_to_pin(binary_str: str) -> int:
     return pattern_to_pin(binary_str)
 
 
+def resolve(pin: int, table: dict[int, str] | None = None) -> str:
+    """pin → символ в заданной таблице: режим распознавания — параметр,
+    а не вторая копия механизма. По умолчанию — буквенная таблица
+    (буквенный режим не меняется ни на бит); в математическом режиме
+    экран «Математика» передаёт recognition.math_table.MATH_TABLE.
+    '?' если комбинации нет в таблице активного режима."""
+    if table is None:
+        table = BRAILLE_TABLE
+    return table.get(pin, "?")
+
+
 def recognize(pin: int) -> str:
     """pin → буква. Возвращает '?' если неизвестно."""
     return pin_to_char(pin)
