@@ -150,6 +150,74 @@ def main() -> int:
           tp.word_text().upper() == "ББ" and tp.input.pin == 0
           and not any(tp.dots.active_pins()))
 
+    # 2f. Экран «Математика» (этап 1): свободный мат-набор цифр и знаков.
+    #     TTS-заглушку перевешиваем на собирающую — проверки озвучки
+    spoken = []
+    _tts.TTSWorker.say = lambda self, text: spoken.append(text)
+    mp = w.math_page
+    w.navigate("math")
+    check("навигация на экран «Математика»",
+          w.stack.currentWidget() is mp)
+    # цифра 2 = точки 1+2 (kp_7 + kp_4) → мат-режим, не буква «Б»
+    for key, text in [(Qt.Key.Key_7, "7"), (Qt.Key.Key_4, "4")]:
+        ev = QKeyEvent(QEvent.Type.KeyPress, key, KP, text)
+        mp.keyPressEvent(ev)
+    ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Plus, KP, "+")
+    mp.keyPressEvent(ev)
+    check("мат-набор: цифра 2 добавлена", mp.text() == "2")
+    check("мат-набор: каждый символ озвучен («два»)",
+          spoken == ["два"])
+    check("мат-набор: точки погашены после добавления (Д-19)",
+          not any(mp.dots.active_pins()) and mp.input.pin == 0)
+    # знак «+» = точки 2,3,5 (kp_4 + kp_1 + kp_5)
+    for key, text in [(Qt.Key.Key_4, "4"), (Qt.Key.Key_1, "1"),
+                      (Qt.Key.Key_5, "5")]:
+        ev = QKeyEvent(QEvent.Type.KeyPress, key, KP, text)
+        mp.keyPressEvent(ev)
+    ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Plus, KP, "+")
+    mp.keyPressEvent(ev)
+    check("мат-набор: знак «+» добавлен", mp.text() == "2+")
+    check("мат-набор: озвучка знака («плюс»)",
+          spoken == ["два", "плюс"])
+    # «.» читает набранное: число цифрами (SAPI озвучит как слово),
+    # знаки — словами из мат-таблицы
+    ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Period, KP, ".")
+    mp.keyPressEvent(ev)
+    check("мат-набор: прослушивание набранного («2 плюс»)",
+          spoken[-1] == "2 плюс")
+    # пустой набор при добавлении — не пробел (решение этапа 0):
+    # озвученная подсказка, ничего не добавляется
+    ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Plus, KP, "+")
+    mp.keyPressEvent(ev)
+    check("мат-набор: пустой набор — подсказка «Наберите точки»",
+          spoken[-1] == "Наберите точки" and mp.text() == "2+")
+    # не-буква мат-режима: точки 1+3 («К» в буквенном) — ошибка озвучена,
+    # набор не тронут, точки сброшены (ТЗ Этапа 1 §5.5)
+    for key, text in [(Qt.Key.Key_7, "7"), (Qt.Key.Key_1, "1")]:
+        ev = QKeyEvent(QEvent.Type.KeyPress, key, KP, text)
+        mp.keyPressEvent(ev)
+    ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Plus, KP, "+")
+    mp.keyPressEvent(ev)
+    check("мат-набор: не-буква — ошибка, точки сброшены",
+          spoken[-1] == "Неправильно набрана буква" and mp.text() == "2+"
+          and mp.input.pin == 0 and not any(mp.dots.active_pins()))
+    # Backspace удаляет последний символ
+    ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Backspace,
+                   Qt.KeyboardModifier.NoModifier, "")
+    mp.keyPressEvent(ev)
+    check("мат-набор: Backspace удалил последний символ", mp.text() == "2")
+    # Д-21: точки при выключенном NumLock (Home+KP / Left+KP)
+    for key in (Qt.Key.Key_Home, Qt.Key.Key_Left):
+        ev = QKeyEvent(QEvent.Type.KeyPress, key, KP, "")
+        mp.keyPressEvent(ev)
+    ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Plus, KP, "+")
+    mp.keyPressEvent(ev)
+    check("мат-набор: точки при выключенном NumLock (Д-21)",
+          mp.text() == "22")
+    w.navigate("menu")
+    check("возврат в меню с экрана «Математика»",
+          w.stack.currentWidget() is w.menu_page)
+
     # 3. Диктант: ввод кода ученика → запись в БД
     tp._switch_mode()                       # space: свободный → диктант
     check("экран ввода кода", tp.waiting_for_student_id)
