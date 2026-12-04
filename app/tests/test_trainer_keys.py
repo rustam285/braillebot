@@ -128,6 +128,45 @@ class TestHorizontalAddLetter:
         assert not any(page.dots.active_pins())
 
 
+class TestYoLetterAllLayouts:
+    """Буква Ё (pin 100001, точки 1+6) набирается всеми способами
+    ввода — ТЗ Этапа 2 §2.2 («доступна во всех режимах»)."""
+
+    def test_yo_numpad_layout(self, page):
+        # обычная раскладка: kp_7 (точка 1) + kp_2 (точка 6)
+        press(page, Qt.Key.Key_7, "7")
+        press(page, Qt.Key.Key_2, "2")
+        assert page.input.pin == 100001
+        press(page, Qt.Key.Key_Plus, "+")
+        assert page.word_text().upper() == "Ё"
+
+    def test_yo_numpad_numlock_off(self, page):
+        # Д-21: при выключенном NumLock точки 1+6 = Home+KP и Down+KP
+        press(page, Qt.Key.Key_Home, "")
+        press(page, Qt.Key.Key_Down, "")
+        assert page.input.pin == 100001
+        press(page, Qt.Key.Key_Plus, "+")
+        assert page.word_text().upper() == "Ё"
+
+    def test_yo_inverted_layout(self, page):
+        # зеркальная раскладка: точка 1 — kp_8, точка 6 — kp_1
+        page.modes.set_by_name("inverted")
+        press(page, Qt.Key.Key_8, "8")
+        press(page, Qt.Key.Key_1, "1")
+        assert page.input.pin == 100001
+        press(page, Qt.Key.Key_Plus, "+")
+        assert page.word_text().upper() == "Ё"
+
+    def test_yo_horizontal_layout(self, page):
+        # «Перкинс»: точка 1 — S, точка 6 — L
+        page.modes.set_by_name("horizontal")
+        press(page, Qt.Key.Key_S, "s", NO)
+        press(page, Qt.Key.Key_L, "l", NO)
+        assert page.input.pin == 100001
+        press(page, Qt.Key.Key_Return, "\r", NO)
+        assert page.word_text().upper() == "Ё"
+
+
 class TestWrongLetterCombination:
     """Не-буква при добавлении (нет комбинации в таблице Брайля):
     звук ошибки + «Неправильно набрана буква» + сброс точек —

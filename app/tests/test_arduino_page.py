@@ -98,3 +98,17 @@ class TestValidLetterUnchanged:
         monkeypatch.setattr(page.tts, "say", lambda text: None)
         _poll_with(page, (11, "Б"))
         assert any(page.dots.active_pins())
+
+    def test_yo_letter_shows_and_plays(self, page, monkeypatch):
+        # буква Ё (pin 100001, точки 1+6) доступна и через матрицу
+        # герконов — ТЗ Этапа 2 §2.2 («доступна во всех режимах»)
+        from resources import letters
+        played = []
+        monkeypatch.setattr(arduino_mod, "play_sound",
+                            lambda ref: played.append(ref))
+        monkeypatch.setattr(page.tts, "say", lambda text: None)
+
+        _poll_with(page, (100001, "Ё"))
+
+        assert page.letter_label.text() == "Буква Ё"
+        assert played == [letters[100001].sound]
