@@ -22,11 +22,45 @@ class TestSoundRef:
     def test_play_missing_file_is_noop(self, monkeypatch, caplog):
         # битая ссылка логируется, но не роняет вызов
         from audio import backend
-        monkeypatch.setattr(backend, "_ensure_worker", lambda: None)
-        # подменяем очередь, чтобы не стартовать поток воспроизведения
-        import queue as _q
-        monkeypatch.setattr(backend, "_queue", _q.Queue())
+        monkeypatch.setattr(backend, "_ensure_stream", lambda: None)
         backend.play(SoundRef("нет_такого_файла.ogg"))
+
+
+class TestInstantPlayback:
+    """Д-20: play() сразу заменяет текущий клип (раньше — очередь,
+    и отклик на нажатие ждал окончания предыдущего звука ~0.5–1 с)."""
+
+    def test_play_sets_current_clip(self, monkeypatch):
+        from audio import backend
+        monkeypatch.setattr(backend, "_ensure_stream", lambda: None)
+        backend.play(sounds[S.RIGHT])
+        assert backend._current is not None
+        data, pos = backend._current
+        assert pos == 0
+        assert data.shape[1] == 2          # стерео — формат потока
+
+    def test_play_replaces_current_clip(self, monkeypatch):
+        from audio import backend
+        monkeypatch.setattr(backend, "_ensure_stream", lambda: None)
+        backend.play(sounds[S.RIGHT])
+        backend.play(sounds[S.WRONG])
+        data, pos = backend._current
+        assert pos == 0                    # новый клип с начала
+        assert data is _load(sounds[S.WRONG].path)[0]
+
+    def test_stop_all_silences_immediately(self, monkeypatch):
+        from audio import backend
+        monkeypatch.setattr(backend, "_ensure_stream", lambda: None)
+        backend.play(sounds[S.RIGHT])
+        backend.stop_all()
+        assert backend._current is None
+
+    def test_mono_clip_normalized_to_stereo(self):
+        # поток открывается в 2 канала: среди .ogg есть моно — после
+        # декодирования все клипы обязаны быть стерео 44100
+        for ref in (sounds[S.TYPE_WORD], sounds[S.RIGHT]):
+            data, sr = _load(ref.path)
+            assert data.shape[1] == 2 and sr == 44100
 
 
 class TestSystemSounds:

@@ -18,11 +18,8 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # ── Глушим звук и речь до создания любых виджетов ──────────────────
-import queue as _q
-
 import audio.backend as _backend
-_backend._ensure_worker = lambda: None          # no-op: без потока и PortAudio
-_NOISE_QUEUE = _q.Queue()
+_backend._ensure_stream = lambda: None          # no-op: без PortAudio (Д-20)
 
 import speech.tts as _tts
 _tts.TTSWorker.say = lambda self, text: None    # без pyttsx3-процессов
@@ -94,10 +91,55 @@ def main() -> int:
         ev = QKeyEvent(QEvent.Type.KeyPress, key, KP, text)
         tp.keyPressEvent(ev)
     check("pin точек 1+2 = 11 (Б)", tp.input.pin == 11)
-    # добавляем букву (kp_plus) и проверяем слово
+
+    # 2b. Превью по Numpad Enter: точки остаются подсвеченными
+    #     (ученик ещё смотрит комбинацию), pin не меняется
+    ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Enter, KP, "\r")
+    tp.keyPressEvent(ev)
+    check("превью (kp_enter) не сбрасывает pin", tp.input.pin == 11)
+    check("превью (kp_enter) не гасит точки",
+          any(tp.dots.active_pins()))
+
+    # добавляем букву (kp_plus) и проверяем слово; регрессия Д-19:
+    # после добавления точки должны погаснуть и на экране
     ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Plus, KP, "+")
     tp.keyPressEvent(ev)
     check("буква добавлена в слово", tp.word_text().upper() == "Б")
+    check("точки погашены после добавления (Д-19)",
+          not any(tp.dots.active_pins()))
+    check("pin сброшен после добавления", tp.input.pin == 0)
+
+    # 2c. Регрессия Д-21: цифры numpad при выключенном NumLock приходят
+    #     навигационными кодами (Home/Left/…) с KeypadModifier — точки
+    #     обязаны набираться и в этом состоянии
+    for key in (Qt.Key.Key_Home, Qt.Key.Key_Left):   # точки 1+2 → Б
+        ev = QKeyEvent(QEvent.Type.KeyPress, key, KP, "")
+        tp.keyPressEvent(ev)
+    check("точки 1+2 при выключенном NumLock (Д-21)", tp.input.pin == 11)
+
+    # 2d. Регрессия Д-21: Numpad − в свободном режиме ничего не делает
+    #     («Отправить слово» — только в диктанте), слово остаётся
+    ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Plus, KP, "+")
+    tp.keyPressEvent(ev)                              # вторая буква Б
+    ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Minus, KP, "-")
+    tp.keyPressEvent(ev)
+    check("Numpad − в свободном наборе игнорируется (Д-21)",
+          tp.word_text().upper() == "ББ")
+    check("подсказка без «отправить слово» в свободном наборе (Д-21)",
+          "отправить слово" not in tp.hint_label.text())
+
+    # 2e. Не-буква при добавлении (точки 3+6 = pin 100100 вне таблицы):
+    #     озвученная ошибка, точки сброшены, слово не тронуто
+    for key, text in [(Qt.Key.Key_1, "1"), (Qt.Key.Key_2, "2")]:
+        ev = QKeyEvent(QEvent.Type.KeyPress, key, KP, text)
+        tp.keyPressEvent(ev)
+    check("точки 3+6 дают pin 100100 (не-буква)",
+          tp.input.pin == 100100)
+    ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Plus, KP, "+")
+    tp.keyPressEvent(ev)
+    check("не-буква: слово не тронуто, точки сброшены",
+          tp.word_text().upper() == "ББ" and tp.input.pin == 0
+          and not any(tp.dots.active_pins()))
 
     # 3. Диктант: ввод кода ученика → запись в БД
     tp._switch_mode()                       # space: свободный → диктант
@@ -108,6 +150,8 @@ def main() -> int:
     # по сигналу done от БД-воркера — ждём, прокачивая цикл событий
     check("режим диктанта активен",
           _wait(app, lambda: tp.dictation_module is not None))
+    check("подсказка про «отправить слово» в диктанте (Д-21)",
+          "отправить слово" in tp.hint_label.text())
 
     import psycopg2
     from config import config

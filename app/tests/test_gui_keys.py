@@ -49,6 +49,25 @@ CASES = [
     (Qt.Key.Key_Space,      NO, " ",  "space"),
     (Qt.Key.Key_Escape,     NO, "",   "escape"),
     (Qt.Key.Key_Backspace,  NO, "",   "backspace"),
+    # Д-21: цифры numpad при выключенном NumLock приходят кодами
+    # навигации с KeypadModifier → должны распознаваться как kp_*
+    # (физическое соответствие: End=1  Down=2  PgDn=3 / Left=4  Clear=5
+    #  Right=6 / Home=7  Up=8  PgUp=9 / Insert=0  Delete=«.»)
+    (Qt.Key.Key_End,        KP, "",   "kp_1"),
+    (Qt.Key.Key_Down,       KP, "",   "kp_2"),
+    (Qt.Key.Key_PageDown,   KP, "",   "kp_3"),
+    (Qt.Key.Key_Left,       KP, "",   "kp_4"),
+    (Qt.Key.Key_Clear,      KP, "",   "kp_5"),
+    (Qt.Key.Key_Right,      KP, "",   "kp_6"),
+    (Qt.Key.Key_Home,       KP, "",   "kp_7"),
+    (Qt.Key.Key_Up,         KP, "",   "kp_8"),
+    (Qt.Key.Key_PageUp,     KP, "",   "kp_9"),
+    (Qt.Key.Key_Insert,     KP, "",   "kp_0"),
+    (Qt.Key.Key_Delete,     KP, "\x7f", "kp_period"),
+    # Д-21: Numpad «.» на русской локали Windows — VK_DECIMAL → Key_Comma
+    # (десятичный разделитель-запятая), на точечной локали — Key_Period
+    (Qt.Key.Key_Comma,      KP, ",",  "kp_period"),
+    (Qt.Key.Key_Comma,      NO, ",",  "key_44"),   # запятая главного ряда
 ]
 
 
@@ -75,3 +94,28 @@ def test_braille_letter_B_via_numpad(qapp):
         ev = QKeyEvent(QEvent.Type.KeyPress, key, KP, "7")
         handler.press(neutral_name(ev), km)
     assert handler.pin == 11
+
+
+def test_braille_letter_B_numlock_off(qapp):
+    """Д-21: та же буква Б при выключенном NumLock — точки 1+2 приходят
+    как Home+KP и Left+KP, распознаются и дают тот же pin."""
+    from input_modes import InputHandler
+    from input_modes.normal import NormalMode
+
+    handler = InputHandler()
+    km = NormalMode().get_map()
+    for key in (Qt.Key.Key_Home, Qt.Key.Key_Left):
+        ev = QKeyEvent(QEvent.Type.KeyPress, key, KP, "")
+        handler.press(neutral_name(ev), km)
+    assert handler.pin == 11
+
+
+def test_main_navigation_cluster_is_not_numpad(qapp):
+    """Д-21, контроль: главные навигационные клавиши (End/Delete/стрелки)
+    приходят БЕЗ KeypadModifier и не должны превращаться в kp_*-точки."""
+    for key in (Qt.Key.Key_End, Qt.Key.Key_Down, Qt.Key.Key_Home,
+                Qt.Key.Key_Left, Qt.Key.Key_Delete, Qt.Key.Key_Insert,
+                Qt.Key.Key_Up, Qt.Key.Key_Right,
+                Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
+        ev = QKeyEvent(QEvent.Type.KeyPress, key, NO, "")
+        assert not neutral_name(ev).startswith("kp_"), key

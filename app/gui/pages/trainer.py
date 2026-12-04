@@ -181,6 +181,7 @@ class TrainerPage(QWidget):
         play_sound(sounds[S.STOP_HINT])
         self._hint_timer.start(4000)
         self._update_mode_label()
+        self._update_hint()
 
     def _enter_free_mode(self):
         session.mode = "free"
@@ -193,6 +194,7 @@ class TrainerPage(QWidget):
         self.stack.setCurrentIndex(0)
         self.clear_view()
         self._update_mode_label()
+        self._update_hint()
 
     def _switch_mode(self):
         if session.mode == "free":
@@ -210,16 +212,24 @@ class TrainerPage(QWidget):
             self.mode_label.setText("Свободный набор")
 
     def _update_hint(self):
+        # «Отправить слово» — только в диктанте: в свободном наборе
+        # проверять слово нечем, а прослушать его можно и без этого (Д-21)
         if self.modes.name == "horizontal":
             self.hint_label.setText(
                 "Enter — добавить букву  |  Backspace — удалить  |  Esc — сбросить точки\n"
-                "G — прослушать букву  |  H — прослушать слово  |  Tab — сменить раскладку  |  - (numpad) — отправить слово"
+                "G — прослушать букву  |  H — прослушать слово  |  Tab — сменить раскладку"
+                + (self._submit_hint("  |  - (numpad) — отправить слово"))
             )
         else:
             self.hint_label.setText(
                 "Numpad + — добавить букву  |  Backspace — удалить  |  Esc — сбросить точки\n"
-                "Numpad Enter — прослушать букву  |  Numpad . — прослушать слово  |  Numpad − — отправить слово  |  Tab — раскладка"
+                "Numpad Enter — прослушать букву  |  Numpad . — прослушать слово  |  Tab — раскладка"
+                + self._submit_hint("  |  Numpad − — отправить слово")
             )
+
+    @staticmethod
+    def _submit_hint(text: str) -> str:
+        return text if session.mode == "dictation" else ""
 
     # ── View-протокол диктанта + очистка ──────────────────────────
     def clear_view(self):
@@ -291,6 +301,7 @@ class TrainerPage(QWidget):
         self.dictation_module = module
         module.next_letter()
         self._update_mode_label()
+        self._update_hint()
 
     def _dictation_start_failed(self, epoch: int, msg: str):
         if epoch != self._start_epoch:
@@ -311,6 +322,14 @@ class TrainerPage(QWidget):
     # ── Операции со словом (порт reading/free_mode.py) ────────────
     def _add_letter(self, pin: int):
         if pin not in letters:
+            # Комбинация точек — не буква (нет в таблице Брайля):
+            # озвученная ошибка и сброс точек, ученик набирает заново.
+            # Раньше нажатие «+» молча игнорировалось — для незрячего
+            # тихий отказ неотличим от зависания
+            play_sound(sounds[S.WRONG])       # «неправильно»
+            self.tts.say("Неправильно набрана буква")
+            self.input.reset()
+            self.dots.clear_dots()
             return
         letters[pin].play_sound()
         self.word_view.append_letter(pin, pin_to_char(pin))
@@ -336,10 +355,16 @@ class TrainerPage(QWidget):
         return self.word_view.text()
 
     def _submit_word(self):
-        if session.mode == "free":
-            self._speak_word()
-        elif self.dictation_module is not None:
-            self.dictation_module.check_word(self.word_text().strip().lower())
+        """Отправка слова на проверку — только в режиме диктанта (Д-21).
+
+        В свободном наборе Numpad − ничего не делает: проверять слово
+        нечем, а прослушать его уже можно (Numpad . / H). Раньше здесь
+        было дублирующее прослушивание — оно сбивало учеников с толку.
+        """
+        if session.mode == "dictation" and self.dictation_module is not None:
+            self.dictation_module.check_word(
+                self.word_text().strip().lower()
+            )
             self.clear_view()
 
     # ── Клавиатура ────────────────────────────────────────────────
@@ -378,6 +403,7 @@ class TrainerPage(QWidget):
         if is_hz:
             if name == "enter":
                 self._add_letter(self.input.pin); self.input.reset()
+                self.dots.clear_dots()
             elif name == "backspace":
                 self.word_view.pop_letter()
             elif name == "escape":
@@ -392,7 +418,11 @@ class TrainerPage(QWidget):
             if name == "kp_enter":
                 self._preview_letter(self.input.pin)
             elif name == "kp_plus":
+                # Точки обязаны гаснуть и на экране: раньше сбрасывался
+                # только pin (Д-19) — подсветка оставалась, и ученик думал,
+                # что точки всё ещё набраны
                 self._add_letter(self.input.pin); self.input.reset()
+                self.dots.clear_dots()
             elif name == "kp_period":
                 self._speak_word()
             elif name == "kp_minus":
