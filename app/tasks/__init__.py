@@ -14,6 +14,7 @@ from .generator import (
     generate_comparison,
     generate_examples,
 )
+from .module import TaskModule, answer_is_correct
 
 __all__ = [
     "GRADE_LIMITS",
@@ -21,4 +22,6 @@ __all__ = [
     "Task",
     "generate_comparison",
     "generate_examples",
+    "TaskModule",
+    "answer_is_correct",
 ]
