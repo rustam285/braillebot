@@ -49,7 +49,7 @@ class MenuPage(QWidget):
              lambda: navigate("trainer", mode="free")),
             ("2. Модуль диктантов", "Модуль диктантов",
              lambda: navigate("trainer", mode="dictation")),
-            ("3. Математика", "Математика, свободный набор цифр и знаков",
+            ("3. Математика", "Математика, примеры, сравнение, свободный набор",
              lambda: navigate("math")),
             ("4. Матрица герконов", "Матрица герконов",
              lambda: navigate("arduino")),

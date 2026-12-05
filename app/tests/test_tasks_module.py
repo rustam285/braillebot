@@ -249,11 +249,25 @@ class TestFinish:
         mod.check_answer("3")             # эхо сказано, вердикт запланирован
         assert sched.steps
         mod.stop()
-        sched.run_all()                   # шаги погашены flow-эпохой
+        # висящий вердикт до-исполнен: неверный ответ озвучен звуком
+        # «неправильно», задание не решено → n=1, решено 0, оценка 2
+        assert any("неправильно" in r.path for r in alog)
         assert tts.said == \
             said_before + ["3", "Тренировка прервана. Ваша оценка 2"]
-        assert alog == []                 # вердикт не прозвучал
+        assert mod._state[0]["attempts"] == ["3"]
         assert mod.current is None
+
+    def test_exit_in_verdict_pause_counts_sent_answer(self, training):
+        """Д-26: выход в паузу между эхом и вердиктом не занижает
+        оценку — отправленный ответ оценивается немедленно."""
+        mod, sched, db, tts, alog = training
+        _first_task(mod, sched)
+        mod.check_answer("2")             # верный ответ, вердикт запланирован
+        assert sched.steps and mod._awaiting_verdict
+        mod.stop()
+        assert any("правильно" in r.path for r in alog)
+        assert db.saved[0]["solved"] == 1 and db.saved[0]["grade"] == 5
+        assert db.saved[0]["completed"] is False
 
 
 class TestStop:

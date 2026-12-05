@@ -108,6 +108,7 @@ class TaskModule:
         # в этой паузе не записывается фантомной попыткой (эхо ответа
         # уже звучит — ученик слышит, что ввод принят)
         self._awaiting_verdict = False
+        self._pending_answer = ""
 
     # ── Свойства для экрана ────────────────────────────────────────
     @property
@@ -182,6 +183,7 @@ class TaskModule:
             self._answered += 1          # n: первый ответ на это задание
 
         self._awaiting_verdict = True
+        self._pending_answer = answer
         self.tts.say(_answer_speech(answer))
         epoch = self._flow
         self._schedule(config.DELAY_REVEAL_WORD,
@@ -272,9 +274,18 @@ class TaskModule:
         """Досрочный выход («← В меню», ТЗ §2.3): сохраняет с
         completed=false при n>0 (непоказанные задания — solved=false),
         оценка по отвечённым; при n=0 не сохраняется. Одна фраза вместо
-        цепочки — экран уходит в меню, отложенные шаги погасятся."""
+        цепочки — экран уходит в меню, отложенные шаги погасятся.
+        Отправленный, но ещё не оцененный ответ (пауза между эхом и
+        вердиктом) оценивается немедленно: ответ уже отправлен,
+        решённость определяется ответом, а не моментом озвучки — иначе
+        быстрый выход занижал оценку (Д-26)."""
         if self._finished:
             return
+        if self._awaiting_verdict:
+            self._awaiting_verdict = False
+            self._verdict(self._pending_answer, self._flow)
+            # запланированные _verdict'ом шаги (следующий анонс,
+            # «Правильно: …») погасятся инкрементом flow ниже
         self._finished = True
         self._flow    += 1
         self.current   = None
