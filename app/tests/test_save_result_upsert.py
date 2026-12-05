@@ -64,13 +64,17 @@ def test_db():
     setup = psycopg2.connect(test_url)
     try:
         with setup.cursor() as cur:
-            # Копия структуры db/schema.sql (таблицы) + шаг 2 миграции
-            # db/migrate_unique_results.sql (UNIQUE). Шаги 0-1 миграции
-            # не нужны: база пустая, дублей нет.
+            # Копия структуры db/schema.sql ПОСЛЕ миграций этапа 2
+            # (migrate_scale5.sql / migrate_student_class.sql): шкала
+            # оценок 2..5, unsolved/completed, класс ученика. Шаги миграций
+            # не нужны: база пустая, переносить нечего.
             cur.execute(
                 """
                 CREATE TABLE students (
-                    student_id  TEXT PRIMARY KEY
+                    student_id  TEXT PRIMARY KEY,
+                    class       INTEGER NULL
+                                CONSTRAINT students_class_check
+                                CHECK (class IS NULL OR class BETWEEN 1 AND 11)
                 );
                 CREATE TABLE dictation_results (
                     id             SERIAL PRIMARY KEY,
@@ -79,8 +83,11 @@ def test_db():
                     date           TEXT        NOT NULL,
                     dictation_name TEXT        NOT NULL,
                     errors         INTEGER     NOT NULL DEFAULT 0,
-                    grade          INTEGER     NOT NULL DEFAULT 10
-                               CHECK (grade BETWEEN 1 AND 10),
+                    grade          INTEGER     NOT NULL
+                                               CHECK (grade BETWEEN 2 AND 5),
+                    grade_legacy   INTEGER     NULL,
+                    unsolved       INTEGER     NOT NULL DEFAULT 0,
+                    completed      BOOLEAN     NOT NULL DEFAULT TRUE,
                     CONSTRAINT dictation_results_date_format
                         CHECK (date ~ '^\\d{4}-\\d{2}-\\d{2}$')
                 );
@@ -151,19 +158,23 @@ def frozen_today(monkeypatch):
 
 def test_second_attempt_same_day_overwrites(test_db, frozen_today):
     """Вторая попытка того же дня: строка одна, значения и ошибки —
-    от последней попытки (раньше рос дубль и сводка считала обе)."""
+    от последней попытки (раньше рос дубль и сводка считала обе).
+    Этап 2: перезапись касается и новых полей unsolved/completed."""
     from database.student_db import StudentDB
 
     db = StudentDB()
     db.ensure_student("Ученик T19")
-    db.save_result("Ученик T19", "Слова", 3, ["мир", "дом"], 7)
-    db.save_result("Ученик T19", "Слова", 1, ["сон"], 9)
+    db.save_result("Ученик T19", "Слова", 3, ["мир", "дом"], 4,
+                   unsolved=2, completed=True)
+    db.save_result("Ученик T19", "Слова", 1, ["сон"], 5,
+                   unsolved=0, completed=False)
 
     progress = db.get_student_progress("Ученик T19")
     day = progress[_TODAY.strftime("%Y-%m-%d")]
     assert list(day) == ["Слова"]              # дубля нет
     assert day["Слова"] == {
-        "errors": 1, "grade": 9, "mistakes": ["сон"],   # перезаписано
+        "errors": 1, "grade": 5, "mistakes": ["сон"],   # перезаписано
+        "unsolved": 0, "completed": False,
     }
 
     # Сводка согласована с прогрессом: одна попытка, а не сумма двух
@@ -178,15 +189,38 @@ def test_other_day_and_other_dictation_kept(test_db, frozen_today):
 
     db = StudentDB()
     db.ensure_student("Ученик T19б")
-    db.save_result("Ученик T19б", "Слова", 3, ["мир"], 7)
+    db.save_result("Ученик T19б", "Слова", 3, ["мир"], 3, unsolved=2)
 
     frozen_today._today = dt_date(2026, 10, 26)
-    db.save_result("Ученик T19б", "Слова", 0, [], 10)     # другой день
+    db.save_result("Ученик T19б", "Слова", 0, [], 5)     # другой день
     frozen_today._today = _TODAY
-    db.save_result("Ученик T19б", "Буквы", 2, ["к"], 8)   # другой диктант
+    db.save_result("Ученик T19б", "Буквы", 2, ["к"], 4, completed=False)   # другой диктант
 
     summary = db.get_summary("Ученик T19б")
     assert summary["total_dictations"] == 3
     progress = db.get_student_progress("Ученик T19б")
     assert set(progress[_TODAY.strftime("%Y-%m-%d")]) == {"Слова", "Буквы"}
-    assert progress["2026-10-26"]["Слова"]["grade"] == 10
+    assert progress["2026-10-26"]["Слова"]["grade"] == 5
+    # значения по умолчанию: unsolved=0, completed=true/как передано
+    assert progress["2026-10-26"]["Слова"]["unsolved"] == 0
+    assert progress[_TODAY.strftime("%Y-%m-%d")]["Буквы"]["completed"] is False
+
+
+def test_student_class_set_and_clear(test_db):
+    """Этап 2, ТЗ §3: класс ученика сохраняется (1..11) и снимается
+    (None — «не задан»); агрегат get_all_students его отдаёт."""
+    from database.student_db import StudentDB
+
+    db = StudentDB()
+    db.ensure_student("Ученик T19в")
+    db.update_student_class("Ученик T19в", 5)
+    rows = {r["student_id"]: r for r in db.get_all_students()}
+    assert rows["Ученик T19в"]["class"] == 5
+
+    db.update_student_class("Ученик T19в", None)   # «не задан»
+    rows = {r["student_id"]: r for r in db.get_all_students()}
+    assert rows["Ученик T19в"]["class"] is None
+
+    # диапазон 1..11 держит CHECK: класс 0 отвергается базой
+    with pytest.raises(Exception):
+        db.update_student_class("Ученик T19в", 0)

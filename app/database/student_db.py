@@ -57,20 +57,27 @@ class StudentDB:
         """
         Все ученики с краткой статистикой.
         Сортировка числовая: «Ученик 2» < «Ученик 10».
+        Этап 2: класс ученика, нерешённые за 3 попытки слова и число
+        незавершённых (досрочный выход) диктантов.
         """
         with DatabaseDictConnection() as conn:
             with conn.cursor() as cur:
                 cur.execute("""
                     SELECT
                         s.student_id,
+                        s.class,
                         COUNT(r.id)                AS total_dictations,
                         COALESCE(SUM(r.errors), 0) AS total_errors,
                         ROUND(AVG(r.grade), 1)     AS avg_grade,
-                        MAX(r.date)                AS last_date
+                        MAX(r.date)                AS last_date,
+                        COALESCE(SUM(r.unsolved), 0)
+                                                    AS total_unsolved,
+                        COUNT(*) FILTER (WHERE NOT r.completed)
+                                                    AS unfinished
                     FROM students s
                     LEFT JOIN dictation_results r
                            ON r.student_id = s.student_id
-                    GROUP BY s.student_id
+                    GROUP BY s.student_id, s.class
                     ORDER BY
                         CAST(
                             COALESCE(
@@ -83,6 +90,22 @@ class StudentDB:
                         ) NULLS LAST
                 """)
                 return [dict(r) for r in cur.fetchall()]
+
+    def update_student_class(self, student_id: str, klass: int | None) -> None:
+        """Класс ученика 1..11 (None — «не задан»), этап 2 ТЗ §3.
+        Диапазон держит CHECK students_class_check (миграция
+        migrate_student_class.sql); нарушение проходит сюда из БД."""
+        try:
+            with DatabaseConnection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "UPDATE students SET class = %s WHERE student_id = %s",
+                        (klass, student_id),
+                    )
+            logger.info("Класс ученика обновлен (класс=%s)", klass)
+        except Exception as e:
+            logger.error(f"Ошибка при обновлении класса: {e}", exc_info=True)
+            raise
 
     def delete_student(self, student_id: str) -> None:
         """Удаляет ученика и все его данные (CASCADE в схеме БД)."""
@@ -102,10 +125,17 @@ class StudentDB:
         errors: int,
         mistakes: list[str],
         grade: int,
+        unsolved: int = 0,
+        completed: bool = True,
     ) -> None:
         """
         Сохраняет итог одного диктанта.
         Вызывается из dictation/module.py когда диктант завершён.
+
+        Этап 2 (ТЗ §1-2): unsolved — слов, не решённых за 3 попытки;
+        completed = false при досрочном выходе; оценка 2..5 по доле
+        решённых. grade_legacy приложением не пишется — старые оценки
+        1..10 переносит туда миграция db/migrate_scale5.sql.
 
         Повторный диктант того же ученика/дня/названия ПЕРЕЗАПИСЫВАЕТ
         строку — храним последнюю попытку дня, а не копию (T-19:
@@ -126,15 +156,19 @@ class StudentDB:
                     cur.execute(
                         """
                         INSERT INTO dictation_results
-                            (student_id, date, dictation_name, errors, grade)
-                        VALUES (%s, %s, %s, %s, %s)
+                            (student_id, date, dictation_name, errors, grade,
+                             unsolved, completed)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
                         ON CONFLICT (student_id, date, dictation_name)
                         DO UPDATE SET
-                            errors = EXCLUDED.errors,
-                            grade  = EXCLUDED.grade
+                            errors    = EXCLUDED.errors,
+                            grade     = EXCLUDED.grade,
+                            unsolved  = EXCLUDED.unsolved,
+                            completed = EXCLUDED.completed
                         RETURNING id
                         """,
-                        (student_id, today, dictation_name, errors, grade),
+                        (student_id, today, dictation_name, errors, grade,
+                         unsolved, completed),
                     )
                     # При конфликте RETURNING даёт id СУЩЕСТВУЮЩЕЙ строки:
                     # сначала убираем ошибки прошлой попытки, затем пишем
@@ -150,7 +184,7 @@ class StudentDB:
                             " VALUES (%s, %s)",
                             (result_id, word),
                         )
-            logger.info(f"Результат диктанта сохранен: ученик={student_id}, диктант={dictation_name}, ошибок={errors}, оценка={grade}")
+            logger.info(f"Результат диктанта сохранен: ученик={student_id}, диктант={dictation_name}, ошибок={errors}, нерешено={unsolved}, завершен={completed}, оценка={grade}")
 
         get_db_worker().submit(_write)
 
@@ -159,7 +193,8 @@ class StudentDB:
         Возвращает прогресс в формате совместимом с dictation/module.py:
         {
             "YYYY-MM-DD": {
-                "Диктант": {"errors": N, "grade": N, "mistakes": [...]}
+                "Диктант": {"errors": N, "grade": N, "mistakes": [...],
+                            "unsolved": N, "completed": bool}
             }
         }
         """
@@ -173,6 +208,8 @@ class StudentDB:
                         r.dictation_name,
                         r.errors,
                         r.grade,
+                        r.unsolved,
+                        r.completed,
                         COALESCE(
                             array_agg(m.word)
                             FILTER (WHERE m.word IS NOT NULL), '{}'
@@ -180,7 +217,7 @@ class StudentDB:
                     FROM dictation_results r
                     LEFT JOIN dictation_mistakes m ON m.result_id = r.id
                     WHERE r.student_id = %s
-                    GROUP BY r.date, r.dictation_name, r.errors, r.grade, r.id
+                    GROUP BY r.id
                     ORDER BY r.date
                     """,
                     (student_id,),
@@ -190,9 +227,11 @@ class StudentDB:
                     d = row["date"]
                     progress.setdefault(d, {})
                     progress[d][row["dictation_name"]] = {
-                        "errors":   row["errors"],
-                        "grade":    row["grade"],
-                        "mistakes": list(row["mistakes"]),
+                        "errors":    row["errors"],
+                        "grade":     row["grade"],
+                        "mistakes":  list(row["mistakes"]),
+                        "unsolved":  row["unsolved"],
+                        "completed": row["completed"],
                     }
                 return progress
 
@@ -208,6 +247,8 @@ class StudentDB:
                         r.dictation_name,
                         r.errors,
                         r.grade,
+                        r.unsolved,
+                        r.completed,
                         COALESCE(
                             array_agg(m.word)
                             FILTER (WHERE m.word IS NOT NULL), '{}'

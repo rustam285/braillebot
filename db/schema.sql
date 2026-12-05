@@ -18,8 +18,14 @@
 -- ── Ученики ────────────────────────────────────────────────────────────────
 -- student_id — произвольный текстовый код («Ученик 5»), вводится самим
 -- ребёнком при входе; полноценная авторизация в учебной системе не нужна.
+-- class — класс школьника 1..11 (NULL = не задан); голосовой выбор при
+-- первом входе появляется на этапе 3, до того поле правит учитель
+-- в админ-панели (db/migrate_student_class.sql — этап 2).
 CREATE TABLE IF NOT EXISTS students (
-    student_id  TEXT PRIMARY KEY
+    student_id  TEXT PRIMARY KEY,
+    class       INTEGER NULL
+                CONSTRAINT students_class_check
+                CHECK (class IS NULL OR class BETWEEN 1 AND 11)
 );
 
 -- ── Результаты диктантов ───────────────────────────────────────────────────
@@ -27,6 +33,11 @@ CREATE TABLE IF NOT EXISTS students (
 -- сортировка совпадает с хронологической (ORDER BY date, MAX(date)).
 -- Тип DATE не используется намеренно — psycopg2 вернул бы объект date
 -- вместо строки, что потребовало бы правок кода приложения.
+-- Шкала 5-балльная (этап 2, db/migrate_scale5.sql): оценка по доле
+-- решённых слов, 2..5; приложение всегда пишет grade явно — DEFAULT
+-- нет. grade_legacy — исходная оценка 1..10 старых строк (у новых NULL),
+-- unsolved — слов, не решённых за 3 попытки; completed = false при
+-- досрочном выходе («стоп» на открытых словах).
 CREATE TABLE IF NOT EXISTS dictation_results (
     id             SERIAL PRIMARY KEY,
     student_id     TEXT        NOT NULL REFERENCES students (student_id)
@@ -34,8 +45,11 @@ CREATE TABLE IF NOT EXISTS dictation_results (
     date           TEXT        NOT NULL,
     dictation_name TEXT        NOT NULL,
     errors         INTEGER     NOT NULL DEFAULT 0,
-    grade          INTEGER     NOT NULL DEFAULT 10
-               CHECK (grade BETWEEN 1 AND 10),
+    grade          INTEGER     NOT NULL
+                               CHECK (grade BETWEEN 2 AND 5),
+    grade_legacy   INTEGER     NULL,
+    unsolved       INTEGER     NOT NULL DEFAULT 0,
+    completed      BOOLEAN     NOT NULL DEFAULT TRUE,
     CONSTRAINT dictation_results_date_format
         CHECK (date ~ '^\d{4}-\d{2}-\d{2}$'),
     -- Один результат на (ученик, день, диктант) — последняя попытка
