@@ -242,6 +242,22 @@ def main() -> int:
     check("dictation_queue построен",
           tp.dictation_module.dictation_queue is not None)
 
+    # 3b. Регрессии этапа 2 (ТЗ §1): «.» в диктанте повторяет диктуемое
+    #     слово; до первого слова — озвученная подсказка, а не молчание;
+    #     «стоп» без единого ответа (n=0) — результат НЕ сохраняется,
+    #     диктант остаётся доступным сегодня
+    spoken_tts = []
+    _tts.TTSWorker.say = lambda self, text: spoken_tts.append(text)
+    tp._listen_word()
+    check("«.» до первого слова озвучивает подсказку",
+          spoken_tts == ["Слово ещё не прозвучало"])
+    tp.dictation_module.check_word("стоп")
+    cur.execute(
+        "SELECT COUNT(*) FROM dictation_results WHERE student_id = %s",
+        (TEST_STUDENT,))
+    check("«стоп» при n=0 не сохраняет результат (ТЗ §1)",
+          cur.fetchone()[0] == 0)
+
     # 4. Админ-панель читает список из БД (reload асинхронный — T-17)
     from gui.admin_panel import AdminPanel
     panel = AdminPanel()
