@@ -273,7 +273,9 @@ def kb_student_dates(dates: list) -> str:
 # ─────────────────────────────────────────────
 def format_summary(student_id: str) -> str:
     s    = db_get_summary(student_id)
-    mark = "🟢" if s["avg_grade"] >= 9 else ("🟡" if s["avg_grade"] >= 7 else "🔴")
+    # Шкала 2..5 (этап 2): средняя 4,5+ — «5», 3,5+ — «4» (бывшие
+    # пороги 9/7 десятибалльной шкалы в пересчёте на долю)
+    mark = "🟢" if s["avg_grade"] >= 4.5 else ("🟡" if s["avg_grade"] >= 3.5 else "🔴")
     return (
         f"👤 {student_id}\n"
         f"📅 Сессий: {s['total_sessions']}  |  Диктантов: {s['total_dictations']}\n"
@@ -293,7 +295,8 @@ def format_date_detail(student_id: str, date: str) -> str:
         # оценка теоретически может быть NULL в БД — не роняем отчёт
         grade_val = r["grade"] if r["grade"] is not None else 0
         grade_str = str(r["grade"]) if r["grade"] is not None else "—"
-        mark  = "🟢" if grade_val >= 9 else ("🟡" if grade_val >= 7 else "🔴")
+        # Шкала 2..5 (этап 2): «5» — зелёный, «4» — жёлтый, «3»/«2» — красный
+        mark  = "🟢" if grade_val >= 4.5 else ("🟡" if grade_val >= 3.5 else "🔴")
         lines.append(f"{mark} {r['dictation_name']}")
         lines.append(f"   Оценка: {grade_str}  |  Ошибок: {r['errors']}")
         if r["mistakes"]:

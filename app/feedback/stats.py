@@ -47,7 +47,8 @@ class StudentStats:
     def format_summary_text(self, student_id: str) -> str:
         """Готовая строка для отображения в VK-боте или админ-панели."""
         s    = self.get_summary(student_id)
-        mark = "🟢" if s["avg_grade"] >= 9 else ("🟡" if s["avg_grade"] >= 7 else "🔴")
+        # Шкала 2..5 (этап 2): пороги 4,5/3,5 — пересчёт бывших 9/7
+        mark = "🟢" if s["avg_grade"] >= 4.5 else ("🟡" if s["avg_grade"] >= 3.5 else "🔴")
         return (
             f"👤 {student_id}\n"
             f"📅 Сессий: {s['total_sessions']}  |  Диктантов: {s['total_dictations']}\n"
@@ -58,10 +59,11 @@ class StudentStats:
 
     @staticmethod
     def _grade_label(avg: float) -> str:
-        if avg >= 9:
+        # Шкала 2..5 (этап 2): 4,5+ отлично, 3,5+ хорошо, 2,5+ удовл.
+        if avg >= 4.5:
             return "отлично"
-        if avg >= 7:
+        if avg >= 3.5:
             return "хорошо"
-        if avg >= 5:
+        if avg >= 2.5:
             return "удовлетворительно"
         return "требует внимания"

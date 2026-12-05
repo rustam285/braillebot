@@ -30,7 +30,9 @@ def _grade_color(avg):
     if avg is None:
         return MUTED
     v = float(avg)
-    return GREEN if v >= 9 else (YELLOW if v >= 7 else RED)
+    # Шкала 2..5 (этап 2): 4,5+ — зелёный, 3,5+ — жёлтый (пересчёт
+    # бывших порогов 9/7 десятибалльной шкалы)
+    return GREEN if v >= 4.5 else (YELLOW if v >= 3.5 else RED)
 
 
 class StudentsModel(QAbstractTableModel):
