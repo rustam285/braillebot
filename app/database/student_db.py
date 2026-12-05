@@ -107,6 +107,19 @@ class StudentDB:
             logger.error(f"Ошибка при обновлении класса: {e}", exc_info=True)
             raise
 
+    def get_student_class(self, student_id: str) -> int | None:
+        """Класс ученика (None — «не задан»). Старт арифметической
+        тренировки (этап 3): по классу генератор выбирает диапазоны
+        чисел; пустой класс приведёт к диалогу выбора."""
+        with DatabaseConnection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT class FROM students WHERE student_id = %s",
+                    (student_id,),
+                )
+                row = cur.fetchone()
+                return row[0] if row is not None else None
+
     def delete_student(self, student_id: str) -> None:
         """Удаляет ученика и все его данные (CASCADE в схеме БД)."""
         with DatabaseConnection() as conn:
@@ -262,6 +275,84 @@ class StudentDB:
                     (student_id, date),
                 )
                 return [dict(r) for r in cur.fetchall()]
+
+    # ── Результаты заданий (арифметика этапа 3, предметы этапа 4) ──
+
+    def save_task_result(
+        self,
+        student_id: str,
+        subject: str,
+        topic: str,
+        grade: int,
+        solved: int,
+        total: int,
+        completed: bool = True,
+        items: list[dict] | None = None,
+    ) -> None:
+        """
+        Сохраняет итог одной тренировки заданий (таблицы task_results /
+        task_items / task_attempts, db/migrate_tasks.sql).
+
+        items — задания набора по порядку; каждое:
+            {"position": int, "prompt": str, "correct": str,
+             "solved_first": bool, "solved": bool,
+             "attempts": [str, ...]}   — тексты ответов по попыткам 1..3.
+        Задания, не показанные при досрочном выходе, тоже попадают в
+        набор (solved=false, попыток нет) — total остаётся числом заданий
+        в наборе, оценка по ТЗ считается по отвечённым.
+
+        UNIQUE нет (несколько тренировок в день — норма): каждая
+        тренировка — новая строка. Fire-and-forget (T-17): результат,
+        задания и попытки пишутся одной задачей — одним соединением
+        в одной транзакции.
+        """
+        today = dt_date.today().strftime("%Y-%m-%d")
+        items = items or []
+
+        def _write():
+            with DatabaseConnection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO task_results
+                            (student_id, date, subject, topic, grade,
+                             solved, total, completed)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                        RETURNING id
+                        """,
+                        (student_id, today, subject, topic, grade,
+                         solved, total, completed),
+                    )
+                    result_id = cur.fetchone()[0]
+                    for item in items:
+                        cur.execute(
+                            """
+                            INSERT INTO task_items
+                                (result_id, position, prompt, correct,
+                                 solved_first, solved)
+                            VALUES (%s, %s, %s, %s, %s, %s)
+                            RETURNING id
+                            """,
+                            (result_id, item["position"], item["prompt"],
+                             item["correct"], item["solved_first"],
+                             item["solved"]),
+                        )
+                        item_id = cur.fetchone()[0]
+                        for no, answer in enumerate(item.get("attempts", []),
+                                                    start=1):
+                            cur.execute(
+                                "INSERT INTO task_attempts"
+                                " (item_id, attempt_no, answer)"
+                                " VALUES (%s, %s, %s)",
+                                (item_id, no, answer),
+                            )
+            logger.info(
+                f"Результат заданий сохранен: ученик={student_id}, "
+                f"тема={topic}, решено={solved} из {total}, "
+                f"завершен={completed}, оценка={grade}"
+            )
+
+        get_db_worker().submit(_write)
 
     def get_summary(self, student_id: str) -> dict:
         """Агрегированная статистика по ученику для feedback/stats.py."""

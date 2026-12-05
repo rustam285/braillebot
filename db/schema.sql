@@ -84,6 +84,50 @@ CREATE TABLE IF NOT EXISTS dictation_mistakes (
     word      TEXT    NOT NULL
 );
 
+-- ── Результаты заданий (арифметика этапа 3, предметы этапа 4) ──────────────
+-- Единая предмето-агностичная модель (db/migrate_tasks.sql): одна строка
+-- на тренировку, задания набора и каждая попытка. grade — ОЦЕНКА 2..5
+-- (доля решённых, пороги 90/70/50), не школьный класс; класс ученика
+-- зашит в topic ('Примеры, 2 класс'). UNIQUE НЕ добавляется: несколько
+-- тренировок в день — норма. completed = false — досрочный выход.
+CREATE TABLE IF NOT EXISTS task_results (
+    id         SERIAL PRIMARY KEY,
+    student_id TEXT    NOT NULL REFERENCES students (student_id)
+                        ON DELETE CASCADE,
+    date       TEXT    NOT NULL
+               CONSTRAINT task_results_date_format
+               CHECK (date ~ '^\d{4}-\d{2}-\d{2}$'),
+    subject    TEXT    NOT NULL,
+    topic      TEXT    NOT NULL,
+    grade      INTEGER NOT NULL
+               CONSTRAINT task_results_grade_check
+               CHECK (grade BETWEEN 2 AND 5),
+    solved     INTEGER NOT NULL,
+    total      INTEGER NOT NULL,
+    completed  BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS task_items (
+    id           SERIAL PRIMARY KEY,
+    result_id    INTEGER NOT NULL REFERENCES task_results (id)
+                 ON DELETE CASCADE,
+    position     INTEGER NOT NULL,
+    prompt       TEXT    NOT NULL,
+    correct      TEXT    NOT NULL,
+    solved_first BOOLEAN NOT NULL DEFAULT FALSE,
+    solved       BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE TABLE IF NOT EXISTS task_attempts (
+    id         BIGSERIAL PRIMARY KEY,
+    item_id    INTEGER NOT NULL REFERENCES task_items (id)
+               ON DELETE CASCADE,
+    attempt_no INTEGER NOT NULL
+               CONSTRAINT task_attempts_no_check
+               CHECK (attempt_no BETWEEN 1 AND 3),
+    answer     TEXT    NOT NULL
+);
+
 -- ── Индексы под реальные запросы приложения и бота ─────────────────────────
 -- все запросы фильтруют по student_id и/или date
 CREATE INDEX IF NOT EXISTS idx_results_student
@@ -92,3 +136,13 @@ CREATE INDEX IF NOT EXISTS idx_results_student_date
     ON dictation_results (student_id, date);
 CREATE INDEX IF NOT EXISTS idx_mistakes_result
     ON dictation_mistakes (result_id);
+CREATE INDEX IF NOT EXISTS idx_task_results_student
+    ON task_results (student_id);
+CREATE INDEX IF NOT EXISTS idx_task_results_student_date
+    ON task_results (student_id, date);
+CREATE INDEX IF NOT EXISTS idx_task_results_subject_date
+    ON task_results (subject, date);
+CREATE INDEX IF NOT EXISTS idx_task_items_result
+    ON task_items (result_id);
+CREATE INDEX IF NOT EXISTS idx_task_attempts_item
+    ON task_attempts (item_id);
