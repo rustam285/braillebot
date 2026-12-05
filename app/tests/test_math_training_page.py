@@ -69,6 +69,10 @@ def page(qapp, monkeypatch):
                         lambda self, text: None)
 
     p = math_mod.MathPage(navigate=lambda *a, **k: None)
+    # Сохранение результата — заглушка по умолчанию: реальный StudentDB
+    # уходит в db_worker (живой QThread) и пишет в БД из .env; тесты,
+    # которым нужна запись, перезаписывают этот атрибут своим сбором
+    monkeypatch.setattr(p.db, "save_task_result", lambda **kw: None)
     sched = FakeScheduler()
     p._scheduler = sched           # шаги цепочки собираем вручную
     yield p

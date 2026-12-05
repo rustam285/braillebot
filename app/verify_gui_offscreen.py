@@ -151,13 +151,33 @@ def main() -> int:
           and not any(tp.dots.active_pins()))
 
     # 2f. Экран «Математика» (этап 1): свободный мат-набор цифр и знаков.
-    #     TTS-заглушку перевешиваем на собирающую — проверки озвучки
+    #     TTS-заглушку перевешиваем на собирающую — проверки озвучки.
+    #     Окно показываем: с этапа 3 вход на экран делает showEvent
+    #     (озвученный выбор тренировки), а без show() QStackedWidget не
+    #     посылает show-события невидимому окнам — как у живого ученика
     spoken = []
     _tts.TTSWorker.say = lambda self, text: spoken.append(text)
     mp = w.math_page
+    w.show()
     w.navigate("math")
     check("навигация на экран «Математика»",
           w.stack.currentWidget() is mp)
+    # Этап 3: вход на экран — озвученный выбор тренировки; спускаемся
+    # к «Свободный набор» (3-й пункт) стрелками и активируем Enter
+    check("вход на экран — выбор тренировки (этап 3)",
+          mp.state == "choose"
+          and [mp.choose_list.item(i).text() for i in range(3)]
+          == ["Примеры", "Сравнение", "Свободный набор"])
+    for _ in range(2):
+        mp.choose_list.keyPressEvent(QKeyEvent(
+            QEvent.Type.KeyPress, Qt.Key.Key_Down,
+            Qt.KeyboardModifier.NoModifier, ""))
+    mp.choose_list.keyPressEvent(QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Return,
+        Qt.KeyboardModifier.NoModifier, "\r"))
+    check("«Свободный набор» открыт из списка (стрелки + Enter)",
+          mp.state == "free")
+    spoken.clear()
     # цифра 2 = точки 1+2 (kp_7 + kp_4) → мат-режим, не буква «Б»
     for key, text in [(Qt.Key.Key_7, "7"), (Qt.Key.Key_4, "4")]:
         ev = QKeyEvent(QEvent.Type.KeyPress, key, KP, text)
@@ -217,6 +237,149 @@ def main() -> int:
     w.navigate("menu")
     check("возврат в меню с экрана «Математика»",
           w.stack.currentWidget() is w.menu_page)
+
+    # 2g. Этап 3 (ТЗ §2-3): сквозной прогон арифметических тренировок
+    #     на реальной БД — «Примеры» полностью (гейт цифрового знака,
+    #     «.»-повтор, 10 заданий, оценка, запись task_results/items/
+    #     attempts) и «Сравнение» с досрочным выходом (completed=false).
+    #     Класс в профиле ставим заранее: диалог выбора класса модален
+    #     (покрыт тестами + ручная проверка), шаги цепочки собираем
+    #     вместо QTimer — в offscreen-цикле таймеры сами не тикают (блок 3)
+    import psycopg2 as _pg
+    from config import config as _cfg
+    from recognition.math_table import MATH_TABLE as _MATH
+    _conn = _pg.connect(_cfg.DATABASE_URL)
+    with _conn.cursor() as _cur:
+        # класс 3 в профиле — генератор берёт его без диалога
+        _cur.execute(
+            "INSERT INTO students (student_id, class) VALUES (%s, %s)"
+            " ON CONFLICT (student_id)"
+            " DO UPDATE SET class = EXCLUDED.class",
+            (TEST_STUDENT, 3))
+    _conn.commit()
+    _conn.close()
+
+    _POINT_KEYS = [Qt.Key.Key_7, Qt.Key.Key_4, Qt.Key.Key_1,
+                   Qt.Key.Key_8, Qt.Key.Key_5, Qt.Key.Key_2]  # точки 1..6
+
+    def _math_key(page, key):
+        page.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, key, KP, ""))
+
+    def _type_math_symbol(page, symbol):
+        """Набор символа точками: разряды pin → клавиши точек, + добавление."""
+        pin = next(p for p, s in _MATH.items() if s == symbol)
+        for i in range(6):
+            if (pin // 10 ** i) % 10:
+                _math_key(page, _POINT_KEYS[i])
+        _math_key(page, Qt.Key.Key_Plus)
+
+    mp._steps = []
+    mp._scheduler = lambda delay_ms, fn: mp._steps.append(fn)
+
+    def _run_steps(limit=60):
+        for _ in range(limit):
+            if not mp._steps:
+                return
+            mp._steps.pop(0)()
+
+    w.navigate("math")
+    spoken.clear()
+    check("этап 3: повторный вход — снова выбор тренировки",
+          mp.state == "choose")
+    # «Примеры» (пункт 1) — Enter на списке
+    mp.choose_list.keyPressEvent(QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Return,
+        Qt.KeyboardModifier.NoModifier, "\r"))
+    check("этап 3: «Примеры» — экран ввода кода ученика",
+          mp.state == "id")
+    mp.id_edit.setText(TEST_STUDENT)
+    mp._confirm_student_id()
+    check("этап 3: тренировка начата, класс из профиля (3)",
+          _wait(app, lambda: mp._module is not None))
+    module = mp._module
+    check("этап 3: тема — «Примеры, 3 класс»",
+          module.topic == "Примеры, 3 класс")
+    _run_steps()
+    check("этап 3: задание 1 прозвучало и показано крупно",
+          module.current is not None
+          and mp.task_label.text() == module.current.prompt
+          and mp.progress_label.text().startswith("Задание 1 из 10"))
+    # Гейт цифрового знака (ТЗ §3): цифра без ⠼ — подсказка БЕЗ списания
+    spoken.clear()
+    _type_math_symbol(mp, "5")
+    check("этап 3: цифра без цифрового знака — подсказка, попытка НЕ списана",
+          spoken == ["Наберите цифровой знак перед числом"]
+          and module._state[0]["attempts"] == [])
+    # «.» повторяет задание, не списывая попытку
+    _math_key(mp, Qt.Key.Key_Period)
+    check("этап 3: «.» повторяет озвучку задания",
+          spoken[-1] == module.current.speech)
+    # Полный прогон: 10 заданий, ответ = цифровой знак + число
+    spoken.clear()
+    for _ in range(module.total):
+        answer = module.current.correct
+        _type_math_symbol(mp, "⠼")
+        for ch in answer:
+            _type_math_symbol(mp, ch)
+        _math_key(mp, Qt.Key.Key_Minus)      # отправить ответ
+        _run_steps()
+    check("этап 3: 10 заданий пройдены, все решены",
+          module._finished and module._solved == module.total)
+    check("этап 3: цепочка завершения вернула к выбору тренировки",
+          mp.state == "choose" and mp._module is None)
+
+    conn = _pg.connect(_cfg.DATABASE_URL)
+    conn.autocommit = True
+    cur = conn.cursor()
+
+    def _one(sql, params):
+        cur.execute(sql, params)
+        return cur.fetchone()
+
+    check("этап 3: task_results — полная тренировка с оценкой 5",
+          _wait(app, lambda: _one(
+              "SELECT grade, solved, total, completed FROM task_results"
+              " WHERE student_id = %s AND topic = %s",
+              (TEST_STUDENT, "Примеры, 3 класс")) == (5, 10, 10, True)))
+    check("этап 3: task_items — все 10 решены с первой попытки",
+          _one(
+              "SELECT COUNT(*) FROM task_items i"
+              " JOIN task_results r ON r.id = i.result_id"
+              " WHERE r.student_id = %s AND i.solved_first",
+              (TEST_STUDENT,))[0] == 10)
+    check("этап 3: task_attempts — по одной попытке на задание",
+          _one(
+              "SELECT COUNT(*) FROM task_attempts a"
+              " JOIN task_items i ON i.id = a.item_id"
+              " JOIN task_results r ON r.id = i.result_id"
+              " WHERE r.student_id = %s", (TEST_STUDENT,))[0] == 10)
+
+    # «Сравнение»: код уже известен — сразу тренировка; один знак,
+    # затем досрочный выход («← В меню») — completed=false
+    mp.choose_list.setCurrentRow(1)
+    mp.choose_list.keyPressEvent(QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Return,
+        Qt.KeyboardModifier.NoModifier, "\r"))
+    check("этап 3: «Сравнение» стартовало без повторного кода",
+          _wait(app, lambda: mp._module is not None
+                and mp._module.kind == "Сравнение"))
+    _run_steps()
+    sign = mp._module.current.correct
+    _type_math_symbol(mp, sign)             # один знак, без ⠼
+    _math_key(mp, Qt.Key.Key_Minus)
+    _run_steps()
+    check("этап 3: знак сравнения принят, задание 2",
+          mp._module.position == 2)
+    mp.findChild(QPushButton, "backButton").click()
+    check("этап 3: досрочный выход — возврат в меню",
+          w.stack.currentWidget() is w.menu_page)
+    check("этап 3: досрочный выход — completed=false, оценка по отвечённым",
+          _wait(app, lambda: _one(
+              "SELECT solved, total, completed FROM task_results"
+              " WHERE student_id = %s AND NOT completed",
+              (TEST_STUDENT,)) == (1, 10, False)))
+    cur.close()
+    conn.close()
 
     # 3. Диктант: ввод кода ученика → запись в БД
     tp._switch_mode()                       # space: свободный → диктант
