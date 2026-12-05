@@ -11,14 +11,18 @@ from __future__ import annotations
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
-    QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton,
+    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QMessageBox, QPushButton,
     QTableView, QVBoxLayout, QWidget,
 )
 
 from database import StudentDB
 from database.db_worker import get_db_worker
 
-COLUMNS = ["Ученик", "Диктантов", "Ошибок", "Ср. оценка", "Последний сеанс"]
+# Классы школьные: 1..11 («не задан» — NULL в БД)
+CLASS_ITEMS = ["не задан"] + [str(n) for n in range(1, 12)]
+
+COLUMNS = ["Ученик", "Класс", "Диктантов", "Ошибок", "Не решено",
+           "Ср. оценка", "Незавершённых", "Последний сеанс"]
 
 GREEN  = QColor(46, 125, 50)
 YELLOW = QColor(158, 116, 0)
@@ -67,21 +71,37 @@ class StudentsModel(QAbstractTableModel):
             if col == 0:
                 return str(st["student_id"])
             if col == 1:
-                return str(st["total_dictations"] or 0)
+                # класс 1..11; NULL — «не задан»
+                return str(st["class"]) if st.get("class") else "—"
             if col == 2:
-                return str(st["total_errors"] or 0)
+                return str(st["total_dictations"] or 0)
             if col == 3:
-                return f"{float(st['avg_grade']):.1f}" if st["avg_grade"] else "—"
+                return str(st["total_errors"] or 0)
             if col == 4:
+                # Этап 2: слова, не решённые за 3 попытки
+                return str(st.get("total_unsolved") or 0)
+            if col == 5:
+                return f"{float(st['avg_grade']):.1f}" if st["avg_grade"] else "—"
+            if col == 6:
+                # Этап 2: диктанты, завершённые досрочно («стоп»)
+                return str(st.get("unfinished") or 0)
+            if col == 7:
                 return str(st["last_date"] or "—")
 
         if role == Qt.ItemDataRole.ForegroundRole:
-            if col == 2:
+            if col == 3:
                 errors = st["total_errors"] or 0
                 return QBrush(RED if errors > 0 else MUTED)
-            if col == 3:
+            if col == 4:
+                unsolved = st.get("total_unsolved") or 0
+                return QBrush(RED if unsolved > 0 else MUTED)
+            if col == 5:
                 return QBrush(_grade_color(st["avg_grade"]))
-            if col in (1, 4):
+            if col == 6:
+                # незавершённые — предупреждение, но мягче ошибок
+                unfinished = st.get("unfinished") or 0
+                return QBrush(YELLOW if unfinished > 0 else MUTED)
+            if col in (2, 7):
                 return QBrush(MUTED)
 
         return None
@@ -119,9 +139,18 @@ class AdminPanel(QWidget):
         delete_btn.setAutoDefault(False)
         delete_btn.clicked.connect(self._delete_selected)
         header.addWidget(delete_btn)
+
+        # Этап 2, ТЗ §3: класс ученика 1..11/«не задан» — правится учителем
+        # здесь (голосовой выбор учеником появится на этапе 3)
+        class_btn = QPushButton("Изменить класс")
+        class_btn.setToolTip("F6")
+        class_btn.setAutoDefault(False)
+        class_btn.clicked.connect(self._edit_selected_class)
+        header.addWidget(class_btn)
         layout.addLayout(header)
 
         self.table = QTableView()
+        self.table.setAccessibleName("Список учеников с результатами")
         self.model = StudentsModel([])
         self.table.setModel(self.model)
         self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
@@ -142,6 +171,7 @@ class AdminPanel(QWidget):
         from PySide6.QtGui import QKeySequence, QShortcut
         QShortcut(QKeySequence("F5"), self, activated=self.reload)
         QShortcut(QKeySequence("Delete"), self, activated=self._delete_selected)
+        QShortcut(QKeySequence("F6"), self, activated=self._edit_selected_class)
 
         self.reload()
 
@@ -202,6 +232,45 @@ class AdminPanel(QWidget):
     def _on_deleted(self, sid: str):
         self._status(f"✓ {sid} удалён", ok=True)
         self.reload()
+
+    def _edit_selected_class(self):
+        """Этап 2, ТЗ §3: класс выбранного ученика (1..11 или «не задан»).
+
+        Стандартный диалог Qt доступен NVDA (accessible-имена пунктов),
+        вся навигация — с клавиатуры: стрелки, Enter, Esc."""
+        sid = self._selected_id()
+        if not sid:
+            self._status("Выберите ученика в таблице", ok=False)
+            return
+
+        row = self.model._rows[self.table.currentIndex().row()]
+        current = str(row["class"]) if row.get("class") else "не задан"
+        text, ok = QInputDialog.getItem(
+            self,
+            "Класс ученика",
+            f"Класс ученика «{sid}» (1–11 или «не задан»):",
+            CLASS_ITEMS,
+            CLASS_ITEMS.index(current) if current in CLASS_ITEMS else 0,
+            editable=False,
+        )
+        if not ok:
+            return   # Esc/отмена — ничего не меняем
+
+        klass = None if text == "не задан" else int(text)
+
+        # Класс пишется в фоне (T-17): БД может думать секунды, окно живо
+        self._status(f"Сохранение класса {sid}…", ok=True)
+        task = get_db_worker().submit(
+            lambda: self.db.update_student_class(sid, klass)
+        )
+        task.done.connect(lambda _r, s=sid: self._on_class_saved(s))
+        task.failed.connect(lambda msg: self._status(f"Ошибка: {msg}", ok=False))
+
+    def _on_class_saved(self, sid: str):
+        self.reload()
+        # подтверждение — ПОСЛЕ reload(): «Загрузка…» не затирает его,
+        # а приход данных завершится «Данные обновлены»
+        self._status(f"✓ Класс ученика «{sid}» сохранён", ok=True)
 
     def _status(self, text: str, ok: bool):
         self.status_label.setText(text)
