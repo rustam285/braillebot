@@ -66,7 +66,9 @@ class DictationModule:
         # Этап 2: 3 попытки на слово, счётчики результата и отмена
         # запланированных шагов цепочки при завершении
         self._attempts       = 0   # неудачные попытки текущего слова (0..2)
-        self._words_pending  = False   # в диктанте есть незачитанные слова
+        # открытое (не решённое и не исчерпанное) слово: «стоп» при нём —
+        # досрочный выход (completed = false)
+        self._words_pending  = False
         self._result_grade_announced = False   # оценка диктанта уже озвучена
         self._flow           = 0   # +1 в _finish(): гасит шаги цепочки
         self.word_queue                 = None
@@ -127,8 +129,7 @@ class DictationModule:
             self.view.clear_view()
 
     def _begin_words(self, words: list):
-        self.word_queue     = iter(words)
-        self._words_pending = True
+        self.word_queue = iter(words)
         self.next_word()
 
     def next_letter(self):
@@ -140,24 +141,26 @@ class DictationModule:
             )
             # Этап 2: оценка не хранится в результате — вычисляется по
             # words/unsolved на сохранении; completed=False только при
-            # досрочном выходе («стоп» среди незачитанных слов)
+            # досрочном выходе («стоп» на открытом слове)
             self._current_result = {"errors": 0, "mistakes": [], "unsolved": 0,
                                     "words": 0, "completed": True}
             self._result_grade_announced = False
+            flow = self._flow
 
             if self.current_letter == "Начальный диктант":
                 play_sound(sounds[S.ANNOUNCE_INIT])
                 self._schedule(
                     config.DELAY_INITIAL_DICTATION,
-                    lambda: self._begin_words(words),
+                    lambda: self._start_words(words, flow),
                 )
             else:
                 play_sound(sounds[S.ANNOUNCE_LETTER])
                 letter_pin = letter_code_map[self.current_letter.lower()]
 
-                def _announce_letter():
-                    letters[letter_pin].play_sound()
-                    self._begin_words(words)
+                def _announce_letter(flow=flow):
+                    if self._flow == flow:
+                        letters[letter_pin].play_sound()
+                        self._begin_words(words)
 
                 self._schedule(
                     config.DELAY_LETTER_ANNOUNCEMENT, _announce_letter
@@ -165,6 +168,12 @@ class DictationModule:
 
         except StopIteration:
             self._finish()
+
+    def _start_words(self, words: list, flow: int):
+        # «стоп» до начала слов отменяет старт (Д-24): раньше слова
+        # начинали зачитываться уже после «диктант завершён»
+        if self._flow == flow:
+            self._begin_words(words)
 
     def _finish(self):
         self.clear_win()
@@ -192,13 +201,14 @@ class DictationModule:
             word = next(self.word_queue)
             self.current_word = word
             self._attempts    = 0
+            self._words_pending = True
             self._word_epoch += 1
             epoch = self._word_epoch
             flow  = self._flow
 
             def _say_word_command(word=word, epoch=epoch, flow=flow):
-                if self._flow != flow:
-                    return   # «стоп»/завершение успели прозвучать
+                if self._word_epoch != epoch or self._flow != flow:
+                    return   # слово уже отвечено/повторено, либо «стоп» (Д-24)
                 play_sound(sounds[S.TYPE_WORD])
                 def _play(word=word, epoch=epoch, flow=flow):
                     if (self._word_epoch == epoch and self._flow == flow
@@ -212,21 +222,24 @@ class DictationModule:
             # все слова диктанта зачитаны и отвечены: оценка озвучивается
             # сразу после результата последнего слова (Этап 2, ТЗ §2),
             # следующий диктант — после паузы, чтобы фраза дозвучала
-            self._words_pending = False
             self._finish_dictation()
 
     def _finish_dictation(self):
         """Конец одного диктанта (все слова отвечены): «Ваша оценка N»
         и переход к следующему диктанту цепочки."""
-        grade = self._result_grade(self._current_result)
+        result = self._current_result
+        # диктант без единого слова: оценивать нечего (n = 0 — результат
+        # не сохраняется и не оценивается)
+        grade = self._result_grade(result) if result and result["words"] else None
         epoch = self._flow
 
-        def _say_grade(epoch=epoch):
-            if self._flow == epoch:
-                self.say_phrase(f"Ваша оценка {grade}")
-                self._result_grade_announced = True
+        if grade is not None:
+            def _say_grade(grade=grade, epoch=epoch):
+                if self._flow == epoch:
+                    self.say_phrase(f"Ваша оценка {grade}")
+                    self._result_grade_announced = True
 
-        self._schedule(config.DELAY_REVEAL_WORD, _say_grade)
+            self._schedule(config.DELAY_REVEAL_WORD, _say_grade)
         self._schedule(
             config.DELAY_REVEAL_WORD + config.DELAY_AFTER_SOUND,
             lambda: self._continue_chain(epoch),
@@ -273,11 +286,13 @@ class DictationModule:
         # «ё» и «е» — разные буквы
         if is_correct(user_word, self.current_word):
             play_sound(sounds[S.RIGHT])
+            self._words_pending = False   # слово закрыто
             self.clear_win()
             self.next_word()
             return
 
         self._attempts += 1
+        self._word_epoch += 1   # гасит повторы/анонсы этого слова до нового повтора
         if result is not None and self._attempts == 1:
             self._record_hard_word(self.current_word)
 
@@ -290,6 +305,7 @@ class DictationModule:
             word  = self.current_word
             epoch = self._flow
             self.current_word = None
+            self._words_pending = False   # попытки исчерпаны — слово закрыто
             if result is not None:
                 result["unsolved"] += 1
 
@@ -308,8 +324,9 @@ class DictationModule:
         else:
             # попытки остались: повтор того же слова — автоповтор после
             # неудачи (решение владельца), «.» — внеочередной повтор;
-            # повтор не списывает попытку. Гасится «стоп» (flow) и
-            # повтором по «.» (word_epoch — слова не дублируются)
+            # повтор не списывает попытку. Эпоха слова — новая на каждую
+            # неудачу: прошлый повторы гасятся (быстрая вторая ошибка —
+            # без двойного повтора), «стоп» гасит по flow
             word  = self.current_word
             epoch = self._word_epoch
             flow  = self._flow
@@ -325,9 +342,10 @@ class DictationModule:
 
     def _stop(self):
         """«стоп» — досрочный выход (Этап 2, ТЗ §1): результат текущего
-        диктанта сохраняется с completed=false; при n = 0 не сохраняется;
-        оценка озвучивается сразу после «диктант завершён», если ещё не
-        прозвучала (естественное завершение диктанта уже озвучило её)."""
+        диктанта сохраняется с completed=false, если оставались открытые
+        слова; при n = 0 не сохраняется; оценка озвучивается сразу после
+        «диктант завершён», если ещё не прозвучала (естественное
+        завершение диктанта уже озвучило её)."""
         result    = self._current_result
         save_grade = None
         if result is not None and result["words"] > 0:
@@ -337,8 +355,13 @@ class DictationModule:
         self._finish()
         if save_grade is not None and not self._result_grade_announced:
             grade = save_grade
-            self._schedule(config.DELAY_GRADE_ANNOUNCE,
-                           lambda: self.say_phrase(f"Ваша оценка {grade}"))
+            epoch = self._flow
+
+            def _say_grade(grade=grade, epoch=epoch):
+                if self._flow == epoch:
+                    self.say_phrase(f"Ваша оценка {grade}")
+
+            self._schedule(config.DELAY_GRADE_ANNOUNCE, _say_grade)
 
     def _record_hard_word(self, word: str):
         """Слово вызвало трудность: не решено с первой попытки (Этап 2,
