@@ -71,8 +71,8 @@ def main() -> int:
 
     # 1b. Enter активирует сфокусированную кнопку меню (регрессия:
     #     в Qt Enter без default-кнопки ничего не делал — отчёт пользователя).
-    #     После этапа 1: кнопка 1 — Цифровая клавиатура, матрица — кнопка 4
-    #     (меню перегруппировано, сдвиг зафиксирован в TESTING.md)
+    #     Финальная нумерация этапа 4: 1 — Цифровая клавиатура, 4 —
+    #     Предметы, 5 — Матрица герконов (сдвиги зафиксированы в TESTING.md)
     from PySide6.QtWidgets import QPushButton
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QKeyEvent
@@ -89,7 +89,14 @@ def main() -> int:
     w.menu_page.keyPressEvent(QKeyEvent(
         QEvent.Type.KeyPress, Qt.Key.Key_Return,
         Qt.KeyboardModifier.NoModifier, "\r"))
-    check("Enter на кнопке 4 открывает матрицу (сдвиг меню, этап 1)",
+    check("Enter на кнопке 4 открывает экран «Предметы» (этап 4)",
+          w.stack.currentWidget() is w.subjects_page)
+    w.navigate("menu")
+    buttons[4].setFocus()
+    w.menu_page.keyPressEvent(QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Return,
+        Qt.KeyboardModifier.NoModifier, "\r"))
+    check("Enter на кнопке 5 открывает матрицу (финальный сдвиг меню)",
           w.stack.currentWidget() is w.arduino_page)
     w.navigate("menu")
 
@@ -380,6 +387,164 @@ def main() -> int:
               (TEST_STUDENT,)) == (1, 10, False)))
     cur.close()
     conn.close()
+
+    # 2h. Этап 4 (ТЗ §4, §6): материалы по предметам на реальной БД —
+    #     импорт шаблона из templates/ (идемпотентность: повтор — все
+    #     строки «обновлено»), сквозное прохождение ДВУХ предметов
+    #     (литература и русский язык — демо-данные шаблона) от входа
+    #     до записи в task_results/task_items/task_attempts. Класс 5 в
+    #     профиле ставим заранее (диалог класса модален — покрыт
+    #     тестами + ручная проверка, идиома блока 2g)
+    from pathlib import Path as _P
+    from content.parser import parse_workbook as _parse_wb
+    _TEMPLATE = _P(__file__).resolve().parents[1] / "templates" / \
+        "шаблон_материалов.xlsx"
+    _rows, _rejected = _parse_wb(_TEMPLATE)
+    check("этап 4: шаблон материалов парсится без отклонений",
+          len(_rows) == 23 and not _rejected)
+    _items = [{"class": r.klass, "subject": r.subject, "topic": r.topic,
+               "kind": r.kind, "text": r.text, "answers": list(r.answers)}
+              for r in _rows]
+    from database import StudentDB as _SDB
+    _db = _SDB()
+    ins1, upd1 = _db.import_content_items(_items)
+    ins2, upd2 = _db.import_content_items(_items)
+    check("этап 4: первый импорт — 23 строки (новые или обновлено)",
+          ins1 + upd1 == 23)
+    check("этап 4: повторный импорт — дублей нет, все обновлены",
+          ins2 == 0 and ins2 + upd2 == 23)
+
+    _conn4 = _pg.connect(_cfg.DATABASE_URL)
+    _conn4.autocommit = True
+    _cur4 = _conn4.cursor()
+
+    def _one4(sql, params):
+        _cur4.execute(sql, params)
+        return _cur4.fetchone()
+
+    def _all4(sql, params):
+        _cur4.execute(sql, params)
+        return _cur4.fetchall()
+
+    _cur4.execute("UPDATE students SET class = 5 WHERE student_id = %s",
+                  (TEST_STUDENT,))
+
+    sub = w.subjects_page
+    sub._steps = []
+    sub._scheduler = lambda delay_ms, fn: sub._steps.append(fn)
+
+    def _run_subject_steps(limit=60):
+        for _ in range(limit):
+            if not sub._steps:
+                return
+            sub._steps.pop(0)()
+
+    from recognition.braille_table import BRAILLE_TABLE as _BT
+
+    def _type_word(page, word):
+        """Набор слова буквами Брайля: разряды pin → клавиши точек."""
+        for ch in word:
+            pin = next(p for p, c in _BT.items() if c == ch.upper())
+            for i in range(6):
+                if (pin // 10 ** i) % 10:
+                    _math_key(page, _POINT_KEYS[i])
+            _math_key(page, Qt.Key.Key_Plus)
+        _math_key(page, Qt.Key.Key_Minus)   # отправить ответ
+
+    _labels_ok = [True]
+
+    def _pass_topic(page):
+        """Полный прогон тренировки верными ответами; попутно —
+        слово диктанта скрыто на экране, вопрос показан. Конец
+        цепочки завершения гасит _module (None) — это и есть выход."""
+        _run_subject_steps()
+        while page._module is not None and not page._module._finished:
+            task = page._module.current
+            shown = page.task_label.text()
+            if task.kind == "диктант" and shown != "":
+                _labels_ok[0] = False
+            if task.kind == "вопрос" and shown != task.prompt:
+                _labels_ok[0] = False
+            _type_word(page, task.correct)
+            _run_subject_steps()
+
+    spoken.clear()
+    w.navigate("subjects")
+    check("этап 4: вход — озвученная загрузка материалов",
+          sub.state == "loading" and spoken == ["Загрузка материалов"])
+    check("этап 4: после загрузки — ввод кода ученика",
+          _wait(app, lambda: sub.state == "id"))
+    sub.id_edit.setText(TEST_STUDENT)
+    sub._confirm_student_id()
+    check("этап 4: класс 5 из профиля — выбор предмета",
+          _wait(app, lambda: sub.state == "subjects"
+                and sub.choose_list.count() == 2))
+    check("этап 4: предметы класса — динамический список",
+          [sub.choose_list.item(i).text() for i in range(2)]
+          == ["литература", "русский язык"])
+    # Литература → тема «Буратино» (у класса 5 одна тема)
+    sub._select_item(sub.choose_list.item(0))
+    check("этап 4: выбор предмета ведёт к темам",
+          _wait(app, lambda: sub.state == "topics"))
+    sub._select_item(sub.choose_list.item(0))
+    check("этап 4: тренировка литературы началась",
+          _wait(app, lambda: sub.state == "training"
+                and sub._module is not None
+                and sub._module.subject == "литература"))
+    check("этап 4: тема тренировки — Буратино, набор 8 (< 10 — все)",
+          sub._module.topic == "Буратино" and sub._module.total == 8)
+    _pass_topic(sub)
+    check("этап 4: литература пройдена — возврат к темам",
+          sub.state == "topics" and sub._module is None)
+    check("этап 4: слово диктанта скрыто, вопрос показан",
+          _labels_ok[0])
+    # Русский язык: повторный вход (визит сброшен), класс уже в профиле
+    w.navigate("menu")
+    w.navigate("subjects")
+    _wait(app, lambda: sub.state == "id")
+    sub.id_edit.setText(TEST_STUDENT)
+    sub._confirm_student_id()
+    check("этап 4: второй вход — снова выбор предмета",
+          _wait(app, lambda: sub.state == "subjects"))
+    sub._select_item(sub.choose_list.item(1))       # русский язык
+    _wait(app, lambda: sub.state == "topics")
+    sub._select_item(sub.choose_list.item(0))       # «Состав слова»
+    check("этап 4: тренировка русского языка началась",
+          _wait(app, lambda: sub.state == "training"
+                and sub._module is not None
+                and sub._module.subject == "русский язык"))
+    check("этап 4: тема — Состав слова, набор 6",
+          sub._module.topic == "Состав слова" and sub._module.total == 6)
+    _labels_ok[0] = True
+    _pass_topic(sub)
+    w.navigate("menu")
+
+    check("этап 4: task_results — два предмета, оценка 5, решено всё",
+          _wait(app, lambda: sorted(r[0] for r in _all4(
+              "SELECT subject FROM task_results WHERE student_id = %s"
+              " AND completed AND grade = 5 AND solved = total"
+              " AND subject <> 'математика'",
+              (TEST_STUDENT,))) == ["литература", "русский язык"]))
+    check("этап 4: task_items/attempts — два результата, 14 заданий",
+          _one4(
+              "SELECT COUNT(DISTINCT i.result_id), COUNT(a.id)"
+              " FROM task_items i"
+              " JOIN task_results r ON r.id = i.result_id"
+              " JOIN task_attempts a ON a.item_id = i.id"
+              " WHERE r.student_id = %s AND r.subject <> 'математика'",
+              (TEST_STUDENT,)) == (2, 14))
+    check("этап 4: попытки — по одной на задание (все верные)",
+          _one4(
+              "SELECT COUNT(*) FROM task_attempts a"
+              " JOIN task_items i ON i.id = a.item_id"
+              " JOIN task_results r ON r.id = i.result_id"
+              " WHERE r.student_id = %s AND a.attempt_no = 1"
+              " AND r.subject <> 'математика'",
+              (TEST_STUDENT,))[0] == 14)
+    _cur4.close()
+    _conn4.close()
+    # Материалы шаблона остаются в стендовой БД как демо-данные двух
+    # предметов (повторный прогон verify идемпотентно их обновляет)
 
     # 3. Диктант: ввод кода ученика → запись в БД
     tp._switch_mode()                       # space: свободный → диктант
