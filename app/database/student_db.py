@@ -354,6 +354,104 @@ class StudentDB:
 
         get_db_worker().submit(_write)
 
+    # ── Материалы предметов (этап 4, db/migrate_content.sql) ────────
+
+    def import_content_items(self, items: list[dict]) -> tuple[int, int]:
+        """Загружает материалы (upsert по UNIQUE content_items_unique,
+        ТЗ Этапа 4 §2): повторная загрузка того же файла НЕ создаёт
+        дублей — обновляются ответы. Возвращает (новых, обновлено) —
+        счётчики отчёта импорта в админ-панели.
+
+        items — валидные строки шаблона (content.parser.ContentRow в
+        виде dict): {"class": int, "subject": str, "topic": str,
+        "kind": str, "text": str, "answers": list[str]}.
+
+        Весь импорт — одна транзакция: файл загружается целиком или
+        никак. Максимум (xmax = 0) отличает новую строку от обновлённой
+        — стандартный приём PostgreSQL для INSERT ... ON CONFLICT.
+        Вызывается из БД-воркера (T-17): возвращённое значение
+        приходит в GUI сигналом done.
+        """
+        inserted = updated = 0
+        with DatabaseConnection() as conn:
+            with conn.cursor() as cur:
+                for item in items:
+                    cur.execute(
+                        """
+                        INSERT INTO content_items
+                            (class, subject, topic, kind, text, answers)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (class, subject, topic, kind, text)
+                        DO UPDATE SET answers = EXCLUDED.answers
+                        RETURNING (xmax = 0) AS inserted
+                        """,
+                        (item["class"], item["subject"], item["topic"],
+                         item["kind"], item["text"],
+                         ";".join(item["answers"])),
+                    )
+                    if cur.fetchone()[0]:
+                        inserted += 1
+                    else:
+                        updated += 1
+        logger.info(
+            f"Материалы загружены: новых={inserted}, обновлено={updated}"
+        )
+        return inserted, updated
+
+    def get_content_classes(self) -> list[int]:
+        """Классы, для которых есть материалы: список диалога выбора
+        класса экрана «Предметы» (ТЗ Этапа 4 §4.1)."""
+        with DatabaseConnection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT DISTINCT class FROM content_items"
+                    " ORDER BY class"
+                )
+                return [row[0] for row in cur.fetchall()]
+
+    def get_content_subjects(self, klass: int) -> list[str]:
+        """Предметы класса — динамический список экрана «Предметы»
+        (ТЗ §4.2): из того, что загрузил учитель."""
+        with DatabaseConnection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT DISTINCT subject FROM content_items"
+                    " WHERE class = %s ORDER BY subject",
+                    (klass,),
+                )
+                return [row[0] for row in cur.fetchall()]
+
+    def get_content_topics(self, klass: int, subject: str) -> list[str]:
+        """Темы предмета и класса — озвученный список экрана «Предметы»
+        (ТЗ §4.3)."""
+        with DatabaseConnection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT DISTINCT topic FROM content_items"
+                    " WHERE class = %s AND subject = %s ORDER BY topic",
+                    (klass, subject),
+                )
+                return [row[0] for row in cur.fetchall()]
+
+    def get_content_tasks(self, klass: int, subject: str,
+                          topic: str) -> list[dict]:
+        """Все материалы темы (ТЗ §4.4): [{'kind': 'диктант'|'вопрос',
+        'text': str, 'answers': [str, ...]}] — набор тренировки собирает
+        content.parser.build_training_tasks (случайные строки, меньше
+        10 — все, типы перемешаны)."""
+        with DatabaseDictConnection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT kind, text, answers FROM content_items"
+                    " WHERE class = %s AND subject = %s AND topic = %s",
+                    (klass, subject, topic),
+                )
+                return [
+                    {"kind": row["kind"], "text": row["text"],
+                     "answers": row["answers"].split(";")}
+                    for row in cur.fetchall()
+                ]
+
     def get_summary(self, student_id: str) -> dict:
         """Агрегированная статистика по ученику для feedback/stats.py."""
         with DatabaseConnection() as conn:

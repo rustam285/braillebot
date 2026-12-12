@@ -128,6 +128,25 @@ CREATE TABLE IF NOT EXISTS task_attempts (
     answer     TEXT    NOT NULL
 );
 
+-- ── Материалы предметов (этап 4, db/migrate_content.sql) ────────────────────
+-- Материалы, загружаемые учителем из Excel-шаблона через админ-панель
+-- (templates/шаблон_материалов.xlsx): диктанты-слова и вопросы с ответом
+-- одним словом по любым предметам. Таблица не связана с учениками;
+-- UNIQUE (class, subject, topic, kind, text) делает повторную загрузку
+-- файла не создающей дублей: приложение пишет через ON CONFLICT
+-- DO UPDATE SET answers — исправление материала = новая загрузка.
+CREATE TABLE IF NOT EXISTS content_items (
+    id      SERIAL PRIMARY KEY,
+    class   INTEGER NOT NULL CHECK (class BETWEEN 1 AND 11),
+    subject TEXT    NOT NULL,          -- любой предмет из шаблона
+    topic   TEXT    NOT NULL,
+    kind    TEXT    NOT NULL CHECK (kind IN ('диктант', 'вопрос')),
+    text    TEXT    NOT NULL,          -- слово (диктант) или вопрос
+    answers TEXT    NOT NULL,          -- эталоны через ';' (диктант: само слово)
+    CONSTRAINT content_items_unique
+        UNIQUE (class, subject, topic, kind, text)
+);
+
 -- ── Индексы под реальные запросы приложения и бота ─────────────────────────
 -- все запросы фильтруют по student_id и/или date
 CREATE INDEX IF NOT EXISTS idx_results_student
@@ -146,3 +165,5 @@ CREATE INDEX IF NOT EXISTS idx_task_items_result
     ON task_items (result_id);
 CREATE INDEX IF NOT EXISTS idx_task_attempts_item
     ON task_attempts (item_id);
+CREATE INDEX IF NOT EXISTS idx_content_subject_class_topic
+    ON content_items (subject, class, topic);
