@@ -236,6 +236,18 @@ def parse_workbook(path) -> tuple[list[ContentRow], list[RowError]]:
 
 # ── Тренировка из материалов ───────────────────────────────────────
 
+def _task_from_row(row) -> Task:
+    """Одно задание тренировки из материала темы. Формат строки —
+    ContentRow (парсер Excel) или dict (StudentDB.get_content_tasks):
+    {'kind': str, 'text': str, 'answers': [str, ...]}."""
+    if isinstance(row, dict):
+        kind, text, answers = row["kind"], row["text"], row["answers"]
+    else:
+        kind, text, answers = row.kind, row.text, row.answers
+    return Task(prompt=text, correct=answers[0], speech=text,
+                accepted=tuple(answers), kind=kind)
+
+
 def build_training_tasks(rows, total: int = TASKS_PER_TOPIC,
                          rng: random.Random | None = None) -> list[Task]:
     """Сбор тренировки из материалов темы (ТЗ §4.4): случайные строки,
@@ -250,8 +262,4 @@ def build_training_tasks(rows, total: int = TASKS_PER_TOPIC,
     if len(chosen) > total:
         chosen = sampler.sample(chosen, total)
     sampler.shuffle(chosen)
-    return [
-        Task(prompt=row.text, correct=row.answers[0], speech=row.text,
-             accepted=row.answers, kind=row.kind)
-        for row in chosen
-    ]
+    return [_task_from_row(row) for row in chosen]

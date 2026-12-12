@@ -338,3 +338,111 @@ class TestAnswerCorrect:
 
     def test_non_number_answer_is_wrong(self):
         assert answer_is_correct("abc", "8") is False
+
+
+# ── Материалы предметов (этап 4, ТЗ Этапа 4 §4.5–4.7) ─────────────
+
+def _material_tasks() -> list[Task]:
+    """Материалы одной темы: слово-диктант с «ё», вопрос с двумя
+    эталонами и вопрос с одним (как из build_training_tasks)."""
+    return [
+        Task(prompt="ёлка", correct="ёлка", speech="ёлка",
+             accepted=("ёлка",), kind="диктант"),
+        Task(prompt="Как звали черепаху?", correct="Тортила",
+             speech="Как звали черепаху?",
+             accepted=("Тортила", "Тортилла"), kind="вопрос"),
+        Task(prompt="Как звали папу Буратино?", correct="Карло",
+             speech="Как звали папу Буратино?", accepted=("Карло",),
+             kind="вопрос"),
+    ]
+
+
+def _materials_training():
+    """TaskModule материалов: предмет/тема/анонс/словесная озвучка."""
+    sched = FakeScheduler()
+    db, tts = FakeDB(), FakeTTS()
+    mod = TaskModule("Тест", 5, "", _material_tasks(), db,
+                     tts=tts, scheduler=sched,
+                     subject="литература", topic="Буратино",
+                     announce="Тема: Буратино. 3 задания",
+                     word_speech=True)
+    return mod, sched, db, tts
+
+
+class TestSubjectMaterials:
+    def test_announce_topic_and_save_fields(self):
+        """Анонс — фраза материалов; в сохранение идут предмет и тема
+        выбранного материала (не «математика» и не «<вид>, N класс»)."""
+        mod, sched, db, tts = _materials_training()
+        mod.start()
+        assert tts.said[0] == "Тема: Буратино. 3 задания"
+        assert mod.topic == "Буратино"
+        for _ in range(3):
+            sched.run_all()
+            mod.check_answer(mod.current.correct)
+            sched.run_all()
+        assert db.saved, "тренировка не сохранилась"
+        assert db.saved[0]["subject"] == "литература"
+        assert db.saved[0]["topic"] == "Буратино"
+
+    def test_solved_by_any_accepted(self):
+        """Решено по любому эталону (ТЗ §4.5): «Тортилла» = «Тортила»."""
+        mod, sched, db, _ = _materials_training()
+        mod.start(); sched.run_all()          # ёлка
+        mod.check_answer("Ёлка")               # регистр любой
+        sched.run_all()
+        assert mod.position == 2
+        mod.check_answer("Тортилла")          # второй эталон
+        sched.run_all()
+        assert mod.position == 3
+        mod.check_answer("карло")             # регистр
+        sched.run_all()
+        assert mod._solved == 3
+
+    def test_yo_ne_not_accepted_spends_attempt(self):
+        """«ёлка» с «е» вместо «ё» — ошибка, попытка списывается
+        (ТЗ §4.5: подмена одной буквы другой считается ошибкой)."""
+        mod, sched, db, tts = _materials_training()
+        mod.start(); sched.run_all()
+        mod.check_answer("елка")
+        sched.run_next()                      # вердикт: неправильно
+        assert mod._state[0]["solved"] is False
+        assert mod._state[0]["attempts"] == ["елка"]
+        assert mod._attempts == 1
+        sched.run_next()                      # автоповтор задания
+        assert tts.said[-1] == "ёлка"
+        mod.check_answer("ёлка")
+        sched.run_all()
+        assert mod._state[0]["solved"] is True
+
+    def test_three_failures_word_reveal(self):
+        """После 3-й неудачи — «Правильно: <слово>» (не посимвольная
+        мат-озвучка; word_speech), задание закрыто нерешённым."""
+        mod, sched, db, tts = _materials_training()
+        mod.start(); sched.run_all()
+        for _ in range(3):
+            mod.check_answer("неё")
+            sched.run_all()
+        assert "Правильно: ёлка" in tts.said
+        assert mod._state[0]["solved"] is False
+        assert mod.position == 2               # переход к следующему
+
+    def test_word_echo_as_is(self):
+        """Эхо ответа — слово как есть («Тортилла»), без мат-таблицы
+        (знаков в словах материалов нет, цифры читал бы SAPI)."""
+        mod, sched, _, tts = _materials_training()
+        mod.start(); sched.run_all()
+        mod.check_answer("Тортилла")
+        assert tts.said[-1] == "Тортилла"
+
+    def test_math_defaults_unchanged(self):
+        """Арифметика этапа 3 не задаёт новых параметров: прежние
+        subject/topic/анонс (регрессия расширения)."""
+        sched = FakeScheduler()
+        db, tts = FakeDB(), FakeTTS()
+        mod = TaskModule("Тест", 3, "Примеры", _tasks(), db,
+                         tts=tts, scheduler=sched)
+        assert mod.subject == tm.SUBJECT == "математика"
+        assert mod.topic == "Примеры, 3 класс"
+        mod.start()
+        assert tts.said[0] == "Тренировка: Примеры, 3 класс. 10 заданий"

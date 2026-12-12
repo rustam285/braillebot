@@ -350,3 +350,20 @@ class TestBuildTrainingTasks:
         assert task.accepted == ("Карло", "Карло2")
         assert task.speech == "Как звали папу Буратино?"
         assert task.kind == "вопрос"
+
+    def test_dict_rows_from_db(self):
+        """Формат StudentDB.get_content_tasks (dict с kind/text/answers)
+        собирается в те же Task — путь экрана «Предметы» (Д-28)."""
+        rows = [
+            {"kind": "диктант", "text": "ёлка", "answers": ["ёлка"]},
+            {"kind": "вопрос", "text": "Вопрос?", "answers": ["Тортила",
+                                                              "Тортилла"]},
+        ]
+        tasks = build_training_tasks(rows, rng=Random(3))
+        # порядок перемешан — ищем по типу, не по индексу
+        by_kind = {t.kind: t for t in tasks}
+        assert set(by_kind) == {"диктант", "вопрос"}
+        assert by_kind["диктант"].correct == "ёлка"
+        assert by_kind["диктант"].accepted == ("ёлка",)
+        assert by_kind["вопрос"].correct == "Тортила"
+        assert by_kind["вопрос"].accepted == ("Тортила", "Тортилла")

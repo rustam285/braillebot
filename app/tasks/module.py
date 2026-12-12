@@ -14,6 +14,15 @@ QTimer.singleShot, в тестах — ручной сбор шагов); пок
 неудачи (автоповтор, решение владельца этапа 2), после 3-й неудачи —
 «Правильно: <ответ>».
 
+Этап 4 (материалы предметов, ТЗ Этапа 4 §4): предмет (subject),
+тема (topic) и фраза анонса (announce) передаются параметрами —
+арифметика этапа 3 их не задаёт и сохраняет прежнее поведение; ответы
+материалов — слова: word_speech=True переключает эхо и «Правильно: …»
+с посимвольной мат-озвучки на слово как есть (числа там не встречаются,
+эталоны — одно слово из букв); решённость проверяется по ЛЮБОМУ эталону
+(Task.accepted, компаратор этапа 2: регистр любой, «ё»≠«е»), в БД
+пишется первый эталон (Task.correct).
+
 Оценка — по формуле этапа 2 (core/answers.compute_grade): доля решённых
 среди ОТВЕЧЕННЫХ (n = дан ответ или исчерпаны попытки, §4.3 обзора);
 в БД total — весь набор (10), непоказанные задания сохраняются с
@@ -70,12 +79,21 @@ class TaskModule:
     def __init__(self, student_id: str, grade: int, kind: str,
                  tasks: list[Task], db: StudentDB,
                  tts: TTSWorker | None = None, scheduler=None,
-                 on_task=None, on_finish=None):
+                 on_task=None, on_finish=None,
+                 subject: str = SUBJECT, topic: str | None = None,
+                 announce: str | None = None, word_speech: bool = False):
         self.student_id = student_id
         self.grade      = grade
         self.kind       = kind          # 'Примеры' | 'Сравнение'
         self.tasks      = tasks
         self.db         = db
+        # Этап 4 (материалы предметов): subject в task_results, своя
+        # тема и фраза анонса, ответы словами — арифметика этапа 3 не
+        # задаёт их и ведёт себя как раньше
+        self.subject    = subject
+        self._custom_topic = topic
+        self._announce     = announce
+        self._word_speech  = word_speech
         self._alive     = True          # False после shutdown()
         base_scheduler = scheduler or _inline_schedule
 
@@ -113,7 +131,10 @@ class TaskModule:
     # ── Свойства для экрана ────────────────────────────────────────
     @property
     def topic(self) -> str:
-        """Тема тренировки в task_results (ТЗ §1)."""
+        """Тема тренировки в task_results (ТЗ §1). Этап 4: тема
+        материалов передаётся явно (класс и вид к ней не пришиты)."""
+        if self._custom_topic is not None:
+            return self._custom_topic
         return f"{self.kind}, {self.grade} класс"
 
     @property
@@ -127,11 +148,15 @@ class TaskModule:
 
     # ── Запуск и показ заданий ─────────────────────────────────────
     def start(self):
-        """Анонс тренировки и первое задание."""
-        self.tts.say(
-            f"Тренировка: {self.kind}, {self.grade} класс. "
-            f"{self.total} заданий"
-        )
+        """Анонс тренировки и первое задание. Этап 4: материалы
+        приходят со своей фразой анонса («Тема: …»), арифметика
+        использует прежнюю («Тренировка: <вид>, <класс> класс»)."""
+        if self._announce is not None:
+            text = self._announce
+        else:
+            text = (f"Тренировка: {self.kind}, {self.grade} класс. "
+                    f"{self.total} заданий")
+        self.tts.say(text)
         self._schedule(config.DELAY_AFTER_SOUND, self._announce_next)
 
     def _announce_next(self):
@@ -162,6 +187,11 @@ class TaskModule:
             return
         self.tts.say(self.current.speech)
 
+    def _say_text(self, answer: str) -> str:
+        """Фраза ответа для TTS: материалы предметов (word_speech) —
+        слово как есть; арифметика — число цифрами, знаки словами."""
+        return answer if self._word_speech else _answer_speech(answer)
+
     # ── Проверка ответа ────────────────────────────────────────────
     def check_answer(self, answer: str):
         """Ответ ученика: эхо числом/словом знака, затем вердикт —
@@ -184,7 +214,7 @@ class TaskModule:
 
         self._awaiting_verdict = True
         self._pending_answer = answer
-        self.tts.say(_answer_speech(answer))
+        self.tts.say(self._say_text(answer))
         epoch = self._flow
         self._schedule(config.DELAY_REVEAL_WORD,
                        lambda: self._verdict(answer, epoch))
@@ -194,7 +224,11 @@ class TaskModule:
             self._awaiting_verdict = False
             return                        # выход/завершение погасило шаг
         self._awaiting_verdict = False
-        if answer_is_correct(answer, self.current.correct):
+        # Этап 4: решено по любому эталону (Task.accepted; пусто —
+        # только correct, арифметика). Компаратор один — этап 2:
+        # регистр любой, «ё» и «е» — разные буквы
+        accepted = self.current.accepted or (self.current.correct,)
+        if any(answer_is_correct(answer, ref) for ref in accepted):
             play_sound(sounds[S.RIGHT])
             item = self._state[self._position - 1]
             item["solved"] = True
@@ -210,7 +244,7 @@ class TaskModule:
             if self._attempts >= MAX_ATTEMPTS:
                 # третья неудача: озвучиваем правильный ответ и идём
                 # дальше (Этап 2, ТЗ §2.3)
-                correct = _answer_speech(self.current.correct)
+                correct = self._say_text(self.current.correct)
                 self._close_item()
                 flow = self._flow
                 self._schedule(config.DELAY_REVEAL_WORD,
@@ -318,7 +352,7 @@ class TaskModule:
             items.append(state)
         self.db.save_task_result(
             student_id=self.student_id,
-            subject=SUBJECT,
+            subject=self.subject,
             topic=self.topic,
             grade=grade,
             solved=self._solved,

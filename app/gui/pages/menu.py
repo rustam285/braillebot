@@ -1,14 +1,15 @@
 """
 gui/pages/menu.py
 
-Главное меню: 5 крупных кнопок. Замена ui/main_menu.py (pygame):
+Главное меню: 6 крупных кнопок. Замена ui/main_menu.py (pygame):
 кнопки — настоящие QPushButton (доступны Tab/Enter и скринридерам),
 переходы — внутрипроцессные, без subprocess (работает в exe).
 
-Порядок — учебные режимы подряд (ТЗ доработки, этап 1): 1 Цифровая
-клавиатура, 2 Модуль диктантов, 3 Математика (новый пункт), 4 Матрица
-герконов, 5 Прогресс учеников (VK). Матрица и VK сдвинулись с мест 1
-и 4 — осознанное изменение, зафиксировано в TESTING.md.
+Порядок — учебные режимы подряд (ТЗ доработки, обзор §3): 1 Цифровая
+клавиатура, 2 Модуль диктантов, 3 Математика, 4 Предметы, 5 Матрица
+герконов, 6 Прогресс учеников (VK). ФИНАЛЬНАЯ нумерация этапа 4
+(«Предметы» вставлены после математики; матрица и VK сдвинулись с 4 и
+5 на 5 и 6) — осознанное изменение, зафиксировано в TESTING.md.
 """
 
 from __future__ import annotations
@@ -51,9 +52,11 @@ class MenuPage(QWidget):
              lambda: navigate("trainer", mode="dictation")),
             ("3. Математика", "Математика, примеры, сравнение, свободный набор",
              lambda: navigate("math")),
-            ("4. Матрица герконов", "Матрица герконов",
+            ("4. Предметы", "Предметы, диктанты и вопросы по загруженным материалам",
+             lambda: navigate("subjects")),
+            ("5. Матрица герконов", "Матрица герконов",
              lambda: navigate("arduino")),
-            ("5. Прогресс учеников (VK)", "Прогресс учеников, открыть ВКонтакте",
+            ("6. Прогресс учеников (VK)", "Прогресс учеников, открыть ВКонтакте",
              self._open_vk),
         ]
         for i, (label, accessible, action) in enumerate(buttons):
@@ -69,13 +72,13 @@ class MenuPage(QWidget):
             btn.setAccessibleName(accessible)
             layout.addWidget(btn)
             layout.addSpacing(14)
-            # Alt+1…5 — быстрый выбор без мыши
+            # Alt+1…6 — быстрый выбор без мыши
             QShortcut(QKeySequence(f"Alt+{i + 1}"), self, activated=action)
 
         layout.addStretch(1)
 
         hint = QLabel(
-            "Tab — переход по кнопкам  |  Пробел или Enter — выбор  |  Alt+1…5 — быстрый выбор"
+            "Tab — переход по кнопкам  |  Пробел или Enter — выбор  |  Alt+1…6 — быстрый выбор"
         )
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hint.setObjectName("menuHint")
