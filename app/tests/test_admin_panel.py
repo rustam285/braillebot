@@ -5,6 +5,10 @@
 БД-воркер подменён синхронным двойником, запросы — фиксированными
 данными: реальная БД не нужна (идиома test_save_result_upsert).
 Headless (offscreen).
+
+Этап 4 (ТЗ §3): кнопка «Импорт материалов (Excel)» — выбор файла,
+отчёт «Загружено N / обновлено M / отклонено K» с номерами строк,
+ошибки уровня файла понятным русским текстом.
 """
 
 import os
@@ -15,7 +19,7 @@ pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
 import gui.admin_panel as admin_mod
 from gui.admin_panel import AdminPanel, COLUMNS, RED, YELLOW, MUTED
@@ -202,3 +206,185 @@ class TestEditClass:
         _FakeInputDialog.answer = ("7", False)   # Esc/«отмена»
         p._edit_selected_class()
         assert saved == []
+
+
+# ── Импорт материалов (этап 4, ТЗ §3) ──────────────────────────────
+
+def _write_materials_workbook(path, rows, header=True):
+    """Небольшая книга материалов для теста импорта."""
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    if header:
+        ws.append(["Класс", "Предмет", "Тема", "Тип", "Текст", "Ответы"])
+    for row in rows:
+        ws.append(list(row))
+    wb.save(path)
+
+
+class _FakeFileDialog:
+    """Двойник QFileDialog: отдат заготовленный путь."""
+
+    answer = ("", "")
+
+    @staticmethod
+    def getOpenFileName(parent, title, directory, filter):
+        return _FakeFileDialog.answer
+
+
+class TestImportMaterials:
+    @pytest.fixture
+    def import_panel(self, panel, monkeypatch, tmp_path):
+        """Панель с подменённым файловым диалогом, загрузчиком БД и
+        окном отчёта (exec не блокирует прогон, аргументы собираются).
+
+        Собирает переданные в import_content_items строки и возвращает
+        заготовленные счётчики (2 новых, 1 обновлено).
+        """
+        p, _ = panel
+        import_calls = []
+
+        def _fake_import(self, items):
+            import_calls.append(items)
+            return (2, 1)
+
+        monkeypatch.setattr(admin_mod, "QFileDialog", _FakeFileDialog)
+        monkeypatch.setattr(admin_mod.StudentDB, "import_content_items",
+                            _fake_import)
+
+        reports = []
+
+        class _FakeReportDialog:
+            exec_count = 0
+
+            def exec(self):
+                type(self).exec_count += 1
+
+        fake_dialog = _FakeReportDialog()
+
+        def _fake_make(parent, ins, upd, rej):
+            reports.append((ins, upd, rej))
+            return fake_dialog
+
+        monkeypatch.setattr(admin_mod, "_make_import_report_dialog",
+                            _fake_make)
+        return p, import_calls, reports, fake_dialog
+
+    def test_button_present(self, import_panel):
+        p, *_ = import_panel
+        btn = p.findChild(QPushButton, "importButton")
+        assert btn is not None
+        assert "Импорт материалов" in btn.text()
+
+    def test_cancel_file_dialog_changes_nothing(self, import_panel):
+        p, calls, reports, _ = import_panel
+        _FakeFileDialog.answer = ("", "")
+        p._import_materials()
+        assert calls == [] and reports == []
+
+    def test_file_level_error_shown_in_russian(self, import_panel,
+                                               tmp_path, monkeypatch):
+        """Не-.xlsx файл — понятное сообщение, загрузки нет (ТЗ §3)."""
+        p, calls, reports, _ = import_panel
+        bad = tmp_path / "материалы.csv"
+        bad.write_text("Класс;Предмет", encoding="utf-8")
+        _FakeFileDialog.answer = (str(bad), "")
+        warnings = []
+        monkeypatch.setattr(admin_mod.QMessageBox, "warning",
+                            lambda parent, title, text:
+                                warnings.append((title, text)))
+        p._import_materials()
+        assert calls == [] and reports == []
+        assert warnings and ".xlsx" in warnings[0][1]
+
+    def test_empty_file_info_message(self, import_panel, tmp_path,
+                                     monkeypatch):
+        """Только заголовки без строк — сообщение, загрузки нет."""
+        p, calls, reports, _ = import_panel
+        empty = tmp_path / "пустой.xlsx"
+        _write_materials_workbook(empty, [])
+        _FakeFileDialog.answer = (str(empty), "")
+        infos = []
+        monkeypatch.setattr(admin_mod.QMessageBox, "information",
+                            lambda parent, title, text:
+                                infos.append(text))
+        p._import_materials()
+        assert calls == [] and reports == []
+        assert "нет заполненных строк" in infos[0]
+
+    def test_import_flow_counts_and_rows(self, import_panel, qapp, tmp_path):
+        """Валидный файл с одной плохой строкой: 3 строки уходят в БД,
+        отчёт получает счётчики (2, 1) и отклонённую строку с номером,
+        статус подтверждает выполнение."""
+        p, calls, reports, dialog = import_panel
+        xlsx = tmp_path / "материалы.xlsx"
+        _write_materials_workbook(xlsx, [
+            [5, "литература", "Буратино", "вопрос",
+             "Как звали папу Буратино?", "Карло"],
+            [5, "литература", "Буратино", "диктант", "Мальвина", ""],
+            [5, "русский язык", "Лексика", "диктант", "ёлка", ""],
+            ["х", "литература", "Буратино", "вопрос", "Вопрос?", "да"],
+        ])
+        _FakeFileDialog.answer = (str(xlsx), "")
+        p._import_materials()
+        qapp.processEvents()      # отложенный тик двойника воркера
+        assert len(calls) == 1
+        sent = calls[0]
+        assert [item["text"] for item in sent] == \
+            ["Как звали папу Буратино?", "Мальвина", "ёлка"]
+        assert sent[0]["answers"] == ["Карло"]
+        assert sent[2]["answers"] == ["ёлка"]
+        assert len(reports) == 1
+        inserted, updated, rejected = reports[0]
+        assert (inserted, updated) == (2, 1)
+        assert len(rejected) == 1 and rejected[0].row_no == 5
+        assert dialog.exec_count == 1
+        assert "Импорт выполнен" in p.status_label.text()
+
+    def test_db_error_shows_status(self, import_panel, qapp, monkeypatch,
+                                   tmp_path):
+        """Ошибка БД при загрузке — красный статус, отчёта нет."""
+        p, calls, reports, dialog = import_panel
+
+        def _failing_import(self, items):
+            raise RuntimeError("connection refused")
+
+        monkeypatch.setattr(admin_mod.StudentDB, "import_content_items",
+                            _failing_import)
+        xlsx = tmp_path / "материалы.xlsx"
+        _write_materials_workbook(
+            xlsx, [[5, "литература", "Тема", "диктант", "слово", ""]])
+        _FakeFileDialog.answer = (str(xlsx), "")
+        p._import_materials()
+        qapp.processEvents()
+        assert "Ошибка импорта" in p.status_label.text()
+        assert reports == [] and dialog.exec_count == 0
+
+    def test_report_dialog_content(self, qapp):
+        """Окно отчёта: счётчики одной строкой, отклонённые строки с
+        номерами и причинами — прокручиваемы и копируемы (ТЗ §3)."""
+        from content.parser import RowError
+        from PySide6.QtWidgets import QDialog, QLabel, QPlainTextEdit
+
+        dialog = admin_mod._make_import_report_dialog(
+            None, 2, 1,
+            [RowError(5, "класс должен быть целым числом от 1 до 11")])
+        label = dialog.findChild(QLabel)
+        assert "Загружено 2 строк, обновлено 1, отклонено 1" \
+            in label.text()
+        text = dialog.findChild(QPlainTextEdit)
+        assert text is not None and text.isReadOnly()
+        assert text.accessibleName() == "Отклонённые строки"
+        assert text.toPlainText() == (
+            "Строка 5: класс должен быть целым числом от 1 до 11")
+        assert isinstance(dialog, QDialog)
+
+    def test_report_dialog_without_errors(self, qapp):
+        """Чистый импорт: без списка отклонённых, но с пояснением."""
+        from PySide6.QtWidgets import QLabel, QPlainTextEdit
+
+        dialog = admin_mod._make_import_report_dialog(None, 6, 0, [])
+        assert dialog.findChild(QPlainTextEdit) is None
+        label = dialog.findChild(QLabel)
+        assert "отклонено 0" in label.text()

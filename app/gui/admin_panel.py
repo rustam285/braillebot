@@ -4,6 +4,13 @@ gui/admin_panel.py
 Панель администратора: таблица учеников, удаление, обновление.
 Порт admin/panel.py (416 строк самописного рисования) на QTableView:
 реальные виджеты, клавиатурная навигация и скринридеры из коробки.
+
+Этап 4 (ТЗ §3): кнопка «Импорт материалов (Excel)» — учитель без
+программиста наполняет систему диктантами и вопросами по предметам
+(шаблон templates/шаблон_материалов.xlsx); отчёт импорта показывает
+«Загружено N строк, обновлено M, отклонено K» и список отклонённых
+строк с номерами и причинами. Панель для зрячих: озвучки нет, но все
+тексты точные и на русском, навигация — с клавиатуры, читается NVDA.
 """
 
 from __future__ import annotations
@@ -11,12 +18,49 @@ from __future__ import annotations
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
-    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QMessageBox, QPushButton,
-    QTableView, QVBoxLayout, QWidget,
+    QDialog, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+    QMessageBox, QPlainTextEdit, QPushButton, QTableView, QVBoxLayout,
+    QWidget,
 )
 
+from content.parser import ContentFileError, parse_workbook
 from database import StudentDB
 from database.db_worker import get_db_worker
+
+
+def _make_import_report_dialog(parent, inserted: int, updated: int,
+                               rejected) -> QDialog:
+    """Отчёт импорта материалов (ТЗ Этапа 4 §3): счётчики и список
+    отклонённых строк — прокручиваемый и копируемый в буфер
+    (QPlainTextEdit, только чтение; выделение и Ctrl+C доступны)."""
+    dialog = QDialog(parent)
+    dialog.setWindowTitle("Импорт материалов")
+    layout = QVBoxLayout(dialog)
+    counts = QLabel(
+        f"Загружено {inserted} строк, обновлено {updated}, "
+        f"отклонено {len(rejected)}"
+    )
+    counts.setWordWrap(True)
+    layout.addWidget(counts)
+    if rejected:
+        text = QPlainTextEdit(dialog)
+        text.setReadOnly(True)
+        text.setAccessibleName("Отклонённые строки")
+        text.setPlainText("\n".join(
+            f"Строка {err.row_no}: {err.reason}" for err in rejected
+        ))
+        layout.addWidget(text, 1)
+        dialog.resize(560, 380)
+    else:
+        note = QLabel("Ошибок нет: все строки файла загружены.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        dialog.resize(420, 150)
+    close = QPushButton("Закрыть", dialog)
+    close.setAutoDefault(True)
+    close.clicked.connect(dialog.accept)
+    layout.addWidget(close)
+    return dialog
 
 # Классы школьные: 1..11 («не задан» — NULL в БД)
 CLASS_ITEMS = ["не задан"] + [str(n) for n in range(1, 12)]
@@ -147,6 +191,14 @@ class AdminPanel(QWidget):
         class_btn.setAutoDefault(False)
         class_btn.clicked.connect(self._edit_selected_class)
         header.addWidget(class_btn)
+
+        # Этап 4, ТЗ §3: импорт материалов по предметам из Excel-шаблона
+        import_btn = QPushButton("Импорт материалов (Excel)")
+        import_btn.setObjectName("importButton")
+        import_btn.setToolTip("Загрузить диктанты и вопросы из файла Excel")
+        import_btn.setAutoDefault(False)
+        import_btn.clicked.connect(self._import_materials)
+        header.addWidget(import_btn)
         layout.addLayout(header)
 
         self.table = QTableView()
@@ -271,6 +323,56 @@ class AdminPanel(QWidget):
         # подтверждение — ПОСЛЕ reload(): «Загрузка…» не затирает его,
         # а приход данных завершится «Данные обновлены»
         self._status(f"✓ Класс ученика «{sid}» сохранён", ok=True)
+
+    # ── Импорт материалов (этап 4, ТЗ §3) ──────────────────────────
+    def _import_materials(self):
+        """Кнопка «Импорт материалов (Excel)»: выбор файла (QFileDialog
+        работает с клавиатуры), разбор, загрузка, отчёт. Ошибки уровня
+        файла — понятное русское сообщение (ТЗ §3). Повторная загрузка
+        того же файла дублей не создаёт (UNIQUE-ключ обновляет ответы)."""
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Импорт материалов (Excel)", "",
+            "Файлы Excel (*.xlsx);;Все файлы (*)")
+        if not path:
+            return                     # отмена выбора — ничего не делаем
+        try:
+            rows, rejected = parse_workbook(path)
+        except ContentFileError as e:
+            QMessageBox.warning(self, "Импорт материалов", str(e))
+            return
+        if not rows and not rejected:
+            QMessageBox.information(
+                self, "Импорт материалов",
+                "В файле нет заполненных строк. Заполните таблицу по "
+                "инструкции для учителя (шаблон_материалов.xlsx)")
+            return
+
+        self._status("Импорт материалов…", ok=True)
+        items = [
+            {"class": r.klass, "subject": r.subject, "topic": r.topic,
+             "kind": r.kind, "text": r.text, "answers": list(r.answers)}
+            for r in rows
+        ]
+        # Загрузка в фоне (T-17): БД может думать секунды — окно живо;
+        # счётчики приходят сигналом done и попадают в отчёт
+        task = get_db_worker().submit(
+            lambda: self.db.import_content_items(items)
+        )
+        task.done.connect(
+            lambda counts: self._on_import_done(counts[0], counts[1], rejected)
+        )
+        task.failed.connect(
+            lambda msg: self._status(f"Ошибка импорта: {msg}", ok=False)
+        )
+
+    def _on_import_done(self, inserted: int, updated: int, rejected) -> None:
+        """Загрузка отработала: статус + модальный отчёт со счётчиками и
+        списком отклонённых строк (номер строки Excel и причина)."""
+        self._status(
+            f"Импорт выполнен: новых {inserted}, обновлено {updated}, "
+            f"отклонено {len(rejected)}", ok=True
+        )
+        _make_import_report_dialog(self, inserted, updated, rejected).exec()
 
     def _status(self, text: str, ok: bool):
         self.status_label.setText(text)
