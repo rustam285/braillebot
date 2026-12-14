@@ -22,6 +22,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QPushButton
 
 import gui.admin_panel as admin_mod
+import gui.reports_tab as reports_tab_mod
 from gui.admin_panel import AdminPanel, COLUMNS, RED, YELLOW, MUTED
 
 
@@ -42,6 +43,10 @@ ROWS = [
         "last_date": "2026-12-04", "total_unsolved": 0, "unfinished": 0,
     },
 ]
+
+# Пустая сводка отчёта (форма get_report_summary)
+EMPTY_SUMMARY = {"works": 0, "avg_grade": None,
+                 "first_solved": 0, "first_total": 0}
 
 
 class _SyncTask(QObject):
@@ -94,12 +99,24 @@ class _FakeInputDialog:
 def panel(qapp, monkeypatch):
     monkeypatch.setattr(admin_mod, "get_db_worker", _SyncWorker)
     monkeypatch.setattr(admin_mod, "QInputDialog", _FakeInputDialog)
+    # Вкладка «Отчёты» (этап 5) ходит в БД через свой модуль — глушим
+    # тем же двойником и пустыми данными, чтобы её инициализация не
+    # трогала реальную БД (урок Д-27)
+    monkeypatch.setattr(reports_tab_mod, "get_db_worker", _SyncWorker)
     monkeypatch.setattr(admin_mod.StudentDB, "get_all_students",
                         lambda self: [dict(r) for r in ROWS])
     saved_classes = []
     monkeypatch.setattr(admin_mod.StudentDB, "update_student_class",
                         lambda self, sid, klass:
                             saved_classes.append((sid, klass)))
+    monkeypatch.setattr(admin_mod.StudentDB, "get_report_students",
+                        lambda self: [])
+    monkeypatch.setattr(admin_mod.StudentDB, "get_report_subjects",
+                        lambda self: [])
+    monkeypatch.setattr(admin_mod.StudentDB, "get_report_rows",
+                        lambda self, *args, **kwargs: [])
+    monkeypatch.setattr(admin_mod.StudentDB, "get_report_summary",
+                        lambda self, *args, **kwargs: dict(EMPTY_SUMMARY))
     _FakeInputDialog.calls = []
     _FakeInputDialog.answer = ("", False)
 

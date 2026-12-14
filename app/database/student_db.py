@@ -18,6 +18,18 @@ from core.logger import setup_logger
 
 logger = setup_logger(__name__)
 
+# Число слов в буквенном диктанте: модуль строит ровно 10 слов
+# (dictation/queue_builder.build_word_list), само n в БД не хранится
+# (решение этапа 2, TESTING.md П-36). Отчёты (этап 5) считают
+# «Решено (c/n)» = (10 − unsolved)/10 и долю «с первой попытки» =
+# (10 − errors)/10 по константе (решение владельца, П-53; для досрочных
+# выходов допущение — отвечено меньше 10).
+DICTATION_WORDS = 10
+
+# Значение фильтра «Предмет» вкладки «Отчёты», выбирающее буквенные
+# диктанты (ТЗ Этапа 5 §1.1)
+DICTATIONS_SUBJECT = "диктанты (буквы)"
+
 
 class StudentDB:
     # ── Ученики ───────────────────────────────────────────────────
@@ -479,17 +491,8 @@ class StudentDB:
                 }
 
     # ── Отчёты для учителей (этап 5, ТЗ Этапа 5 §1) ────────────────
-
-    # Число слов в буквенном диктанте: модуль строит ровно 10 слов
-    # (dictation/queue_builder.build_word_list), само n в БД не хранится
-    # (решение этапа 2, TESTING.md П-36). Отчёт считает «Решено (c/n)» =
-    # (10 − unsolved)/10 и долю «с первой попытки» = (10 − errors)/10
-    # по константе (решение владельца, П-53; для досрочных выходов
-    # допущение — отвечено меньше 10).
-    DICTATION_WORDS = 10
-
-    # Значение фильтра «Предмет», выбирающее буквенные диктанты (ТЗ §1.1)
-    DICTATIONS_SUBJECT = "диктанты (буквы)"
+    # Константы отчёта — на уровне модуля: DICTATION_WORDS (n = 10
+    # слов диктанта, П-53) и DICTATIONS_SUBJECT (значение фильтра).
 
     @staticmethod
     def _report_where(alias: str, student, klass, date_from):
@@ -552,20 +555,20 @@ class StudentDB:
         d_conds, d_params = self._report_where("r", student, klass, date_from)
         t_conds, t_params = self._report_where("t", student, klass, date_from)
         parts, params = [], []
-        if subject is None or subject == self.DICTATIONS_SUBJECT:
+        if subject is None or subject == DICTATIONS_SUBJECT:
             where = (" WHERE " + " AND ".join(d_conds)) if d_conds else ""
             parts.append(f"""
                 SELECT r.id, r.date, s.student_id AS student, s.class,
-                       '{self.DICTATIONS_SUBJECT}' AS subject,
+                       '{DICTATIONS_SUBJECT}' AS subject,
                        r.dictation_name AS topic,
-                       {self.DICTATION_WORDS} - r.unsolved AS solved,
-                       {self.DICTATION_WORDS} AS total,
+                       {DICTATION_WORDS} - r.unsolved AS solved,
+                       {DICTATION_WORDS} AS total,
                        r.grade, r.completed
                 FROM dictation_results r
                 JOIN students s ON s.student_id = r.student_id{where}
             """)
             params += d_params
-        if subject is None or subject != self.DICTATIONS_SUBJECT:
+        if subject is None or subject != DICTATIONS_SUBJECT:
             conds = list(t_conds)
             t_params = list(t_params)
             if subject is not None:
@@ -605,7 +608,7 @@ class StudentDB:
         first_total = 0
         with DatabaseConnection() as conn:
             with conn.cursor() as cur:
-                if subject is None or subject == self.DICTATIONS_SUBJECT:
+                if subject is None or subject == DICTATIONS_SUBJECT:
                     conds, params = self._report_where(
                         "r", student, klass, date_from)
                     where = (" WHERE " + " AND ".join(conds)) if conds else ""
@@ -621,9 +624,9 @@ class StudentDB:
                     grade_count += gcnt
                     grade_sum += gsum
                     # n = 10 на каждый диктант (П-53), ошибки — не с первой
-                    first_solved += self.DICTATION_WORDS * rows_d - errors_sum
-                    first_total += self.DICTATION_WORDS * rows_d
-                if subject is None or subject != self.DICTATIONS_SUBJECT:
+                    first_solved += DICTATION_WORDS * rows_d - errors_sum
+                    first_total += DICTATION_WORDS * rows_d
+                if subject is None or subject != DICTATIONS_SUBJECT:
                     conds, params = self._report_where(
                         "t", student, klass, date_from)
                     if subject is not None:
@@ -670,7 +673,7 @@ class StudentDB:
         """Топ слов буквенных диктантов с числом повторений (ТЗ §1.4) по
         текущему фильтру. Конкретный предмет фильтра исключает ветку
         диктантов — слов не будет."""
-        if subject is not None and subject != self.DICTATIONS_SUBJECT:
+        if subject is not None and subject != DICTATIONS_SUBJECT:
             return []
         conds, params = self._report_where("r", student, klass, date_from)
         where = (" WHERE " + " AND ".join(conds)) if conds else ""
@@ -695,7 +698,7 @@ class StudentDB:
         ответ, верный по ЛЮБОМУ эталону, ошибкой не считается. Эталоны
         материалов подтягиваются из content_items (несколько через «;»)
         по классу/предмету/теме/тексту задания."""
-        if subject == self.DICTATIONS_SUBJECT:
+        if subject == DICTATIONS_SUBJECT:
             return []
         conds, params = self._report_where("r", student, klass, date_from)
         if subject is not None:

@@ -19,13 +19,14 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QDialog, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-    QMessageBox, QPlainTextEdit, QPushButton, QTableView, QVBoxLayout,
-    QWidget,
+    QMessageBox, QPlainTextEdit, QPushButton, QTabWidget, QTableView,
+    QVBoxLayout, QWidget,
 )
 
 from content.parser import ContentFileError, parse_workbook
 from database import StudentDB
 from database.db_worker import get_db_worker
+from .reports_tab import ReportsTab
 
 
 def _make_import_report_dialog(parent, inserted: int, updated: int,
@@ -157,9 +158,19 @@ class AdminPanel(QWidget):
         self.db = StudentDB()
 
         self.setWindowTitle("Панель администратора — Брайль")
-        self.resize(960, 640)
+        self.resize(1100, 680)
 
-        layout = QVBoxLayout(self)
+        # Этап 5 (ТЗ §1): панель — вкладки «Ученики» (существующее,
+        # без изменений) и «Отчёты» (новое). Вкладки переключаются
+        # с клавиатуры (Ctrl+Tab), имена читаются NVDA
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.tabs = QTabWidget()
+        outer.addWidget(self.tabs)
+
+        # ── Вкладка «Ученики»: прежняя компоновка ─────────────────
+        students_tab = QWidget()
+        layout = QVBoxLayout(students_tab)
         layout.setContentsMargins(16, 12, 16, 12)
 
         header = QHBoxLayout()
@@ -219,11 +230,24 @@ class AdminPanel(QWidget):
         self.status_label.setObjectName("hintLabel")
         layout.addWidget(self.status_label)
 
-        # Клавиатурные сокращения (как в pygame-версии)
+        self.tabs.addTab(students_tab, "Ученики")
+
+        # ── Вкладка «Отчёты» (этап 5, ТЗ Этапа 5 §1) ─────────────
+        self.reports_tab = ReportsTab(self.db)
+        self.tabs.addTab(self.reports_tab, "Отчёты")
+
+        # Клавиатурные сокращения (как в pygame-версии). Привязаны
+        # к вкладке «Ученики»: Delete/F6 действуют на её таблицу и не
+        # должны срабатывать, пока учитель на «Отчётах»
         from PySide6.QtGui import QKeySequence, QShortcut
-        QShortcut(QKeySequence("F5"), self, activated=self.reload)
-        QShortcut(QKeySequence("Delete"), self, activated=self._delete_selected)
-        QShortcut(QKeySequence("F6"), self, activated=self._edit_selected_class)
+        QShortcut(QKeySequence("F5"), students_tab, activated=self.reload,
+                  context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        QShortcut(QKeySequence("Delete"), students_tab,
+                  activated=self._delete_selected,
+                  context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        QShortcut(QKeySequence("F6"), students_tab,
+                  activated=self._edit_selected_class,
+                  context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
 
         self.reload()
 
