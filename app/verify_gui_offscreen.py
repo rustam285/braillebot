@@ -595,12 +595,139 @@ def main() -> int:
     check("тестовый ученик в списке",
           any(r["student_id"] == TEST_STUDENT for r in rows))
 
-    # 5. Очистка тестовых данных (каскадом уйдут результаты)
+    # Очистка тестовых данных (каскадом уйдут результаты) — ДО блока
+    # отчётов: вкладка «Отчёты» проверяется на чистых демо-данных
+    # db/demo_data.sql (16 работ, все три типа)
     cur.execute("DELETE FROM students WHERE student_id = %s", (TEST_STUDENT,))
     conn.commit()
     cur.close()
     conn.close()
     print("   [OK]  тестовый ученик удалён из БД")
+
+    # 4b. Этап 5: вкладки админ-панели — «Ученики» + «Отчёты»; вкладка
+    #     «Отчёты» на реальной БД (стендовые данные + демо-данные всех
+    #     трёх типов из db/demo_data.sql): UNION-таблица, сводка,
+    #     фильтры меняют модель, ошибки и экспорт в файл. Числа
+    #     сверяются на фильтре демо-ученика — они не зависят от
+    #     реальных данных стенда
+    check("этап 5: панель — вкладки «Ученики» и «Отчёты»",
+          panel.tabs.count() == 2
+          and panel.tabs.tabText(0) == "Ученики"
+          and panel.tabs.tabText(1) == "Отчёты")
+    check("этап 5: старт — вкладка «Ученики»",
+          panel.tabs.currentWidget() is not panel.reports_tab)
+    panel.tabs.setCurrentIndex(1)
+    rt = panel.reports_tab
+    check("этап 5: вкладка «Отчёты» открывается",
+          panel.tabs.currentWidget() is rt)
+    check("этап 5: отчёт загружен (UNION реальных и демо данных)",
+          _wait(app, lambda: len(rt.model._rows) > 0)
+          and "Работ:" in rt.summary_label.text())
+    # фильтры: динамические списки из БД (демо-данные П-54)
+    subjects = [rt.subject_combo.itemText(i)
+                for i in range(rt.subject_combo.count())]
+    check("этап 5: предметы — все/диктанты/динамический список",
+          subjects[0] == "все" and subjects[1] == "диктанты (буквы)"
+          and {"литература", "математика", "русский язык"}
+          <= set(subjects))
+    demo_students = [rt.student_combo.itemText(i)
+                     for i in range(rt.student_combo.count())
+                     if "Демо" in rt.student_combo.itemText(i)]
+    check("этап 5: ученики — «все» + демо-ученики в списке",
+          rt.student_combo.itemText(0) == "все"
+          and demo_students == ["Демо 1", "Демо 2", "Демо 3", "Демо 4"])
+    # фильтр ученика «Демо 1»: 4 диктанта + 2 тренировки = 6 работ;
+    # средний (5+5+3+5+5+4)/6 = 4.5; с первой попытки 34 слова + 16
+    # заданий = 50 из 60 (демо-данные известны точно)
+    rt.student_combo.setCurrentText("Демо 1")
+    check("этап 5: фильтр ученика меняет модель (6 работ «Демо 1»)",
+          _wait(app, lambda: len(rt.model._rows) == 6))
+    check("этап 5: сводка по фильтру — средний 4.5 и доля 50 из 60",
+          rt.summary_label.text() ==
+          "Работ: 6 · Средний балл: 4.5 · С первой попытки: 50 из 60 (83 %)")
+    check("этап 5: строки UNION — диктанты и тренировки вместе",
+          {r["subject"] for r in rt.model._rows} ==
+          {"диктанты (буквы)", "математика"})
+    # класс 5 — только «Демо 3» (реальные ученики стенда без класса):
+    # диктант + литература + русский язык
+    rt.student_combo.setCurrentIndex(0)          # «все»
+    _wait(app, lambda: len(rt.model._rows) > 6)
+    rt.class_combo.setCurrentIndex(5)           # «5» (0 — «все»)
+    check("этап 5: фильтр класса — 3 работы «Демо 3»",
+          _wait(app, lambda: len(rt.model._rows) == 3)
+          and {r["student"] for r in rt.model._rows} == {"Демо 3"})
+    # предмет «литература» — только тренировки литературы (2 демо)
+    rt.class_combo.setCurrentIndex(0)           # «все»
+    _wait(app, lambda: len(rt.model._rows) > 6)
+    rt.subject_combo.setCurrentText("литература")
+    check("этап 5: фильтр предмета — только его тренировки",
+          _wait(app, lambda: len(rt.model._rows) == 2)
+          and all(r["subject"] == "литература" for r in rt.model._rows))
+    # период «текущий месяц»: показываются только даты текущего месяца
+    # (структурная проверка — не зависит от дат реальных данных)
+    rt.subject_combo.setCurrentIndex(0)         # «все»
+    _wait(app, lambda: len(rt.model._rows) > 6)
+    import time as _time_mod
+    rt.period_combo.setCurrentText("текущий месяц")
+    month_prefix = _time_mod.strftime("%Y-%m")
+    check("этап 5: фильтр периода (месяц) — только свежие даты",
+          _wait(app, lambda: rt.summary_label.text() != ""
+                and all(r["date"].startswith(month_prefix)
+                        for r in rt.model._rows)))
+    rt.period_combo.setCurrentText("всё время")
+    _wait(app, lambda: len(rt.model._rows) > 6)
+    # фильтр «диктанты (буквы)» — ветка заданий исключена: у «Демо 1»
+    # только 4 диктанта
+    rt.subject_combo.setCurrentText("диктанты (буквы)")
+    rt.student_combo.setCurrentText("Демо 1")
+    check("этап 5: предмет «диктанты (буквы)» — без тренировок",
+          _wait(app, lambda: len(rt.model._rows) == 4)
+          and all(r["subject"] == "диктанты (буквы)"
+                  for r in rt.model._rows))
+    rt.subject_combo.setCurrentIndex(0)          # «все»
+    rt.student_combo.setCurrentIndex(0)         # «все»
+    # частые ошибки по всем данным (кнопка): слова диктантов (мама —
+    # у Демо 1 и Демо 2) и задания с неверными попытками («2 + 6»
+    # ошиблось у двух учеников)
+    mistakes_data = {}
+    orig_show = rt._on_mistakes
+
+    def _collect(mistakes):
+        mistakes_data.update(mistakes)
+
+    rt._on_mistakes = _collect
+    rt._show_mistakes()
+    check("этап 5: частые ошибки загружены",
+          _wait(app, lambda: mistakes_data)
+          and len(mistakes_data["words"]) > 0
+          and len(mistakes_data["tasks"]) > 0)
+    check("этап 5: ошибки — топ слов и заданий с неверными попытками",
+          any(w == "мама" and n == 2 for w, n in mistakes_data["words"])
+          and any(t["prompt"] == "2 + 6" and t["times"] == 2
+                  and t["students"] == 2 for t in mistakes_data["tasks"]))
+    # экспорт фильтра «Демо 1» в файл (минуя диалог: путь известен)
+    rt.student_combo.setCurrentText("Демо 1")
+    _wait(app, lambda: len(rt.model._rows) == 6)
+    import tempfile as _tempfile
+    with _tempfile.TemporaryDirectory() as tmpdir:
+        xlsx_path = os.path.join(tmpdir, "отчёт_проверка.xlsx")
+        rt._write_export(xlsx_path, rt.model._rows, rt._summary,
+                         mistakes_data)
+        check("этап 5: экспорт в Excel создаёт файл",
+              os.path.exists(xlsx_path) and os.path.getsize(xlsx_path) > 0)
+        from openpyxl import load_workbook as _load_wb
+        wb = _load_wb(xlsx_path)
+        ws = wb["Отчёт"]
+        check("этап 5: файл соответствует фильтру (6 строк + сводка)",
+              [c.value for c in ws[1]][:5] == ["Дата", "Ученик", "Класс",
+                                               "Предмет", "Тема"]
+              and ws.cell(row=7, column=1).value is not None
+              and ws.cell(row=8, column=1).value is None
+              and ws.cell(row=9, column=1).value == "Сводка")
+    rt._on_mistakes = orig_show
+    panel.tabs.setCurrentIndex(0)
+    check("этап 5: возврат на вкладку «Ученики»",
+          panel.tabs.currentWidget() is not rt)
 
     # Аккуратная остановка БД-воркера (иначе QThread уничтожается живым)
     from database.db_worker import shutdown_db_worker
