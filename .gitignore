@@ -17,6 +17,13 @@ venv/
 logs/
 *.log
 
+# Локальная переносная БД (postgres в pgsql/ + скрипты старта/останова;
+# это локальная инфраструктура стенда, не исходники — не пушить,
+# случайный git add -A подхватывал всё дерево pgAdmin целиком)
+pgsql/
+start_local_db.bat
+stop_local_db.bat
+
 # Сборка PyInstaller
 build/
 dist/

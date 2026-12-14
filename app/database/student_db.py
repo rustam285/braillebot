@@ -477,3 +477,250 @@ class StudentDB:
                     "last_date":        row[3] or "—",
                     "total_sessions":   row[4] or 0,
                 }
+
+    # ── Отчёты для учителей (этап 5, ТЗ Этапа 5 §1) ────────────────
+
+    # Число слов в буквенном диктанте: модуль строит ровно 10 слов
+    # (dictation/queue_builder.build_word_list), само n в БД не хранится
+    # (решение этапа 2, TESTING.md П-36). Отчёт считает «Решено (c/n)» =
+    # (10 − unsolved)/10 и долю «с первой попытки» = (10 − errors)/10
+    # по константе (решение владельца, П-53; для досрочных выходов
+    # допущение — отвечено меньше 10).
+    DICTATION_WORDS = 10
+
+    # Значение фильтра «Предмет», выбирающее буквенные диктанты (ТЗ §1.1)
+    DICTATIONS_SUBJECT = "диктанты (буквы)"
+
+    @staticmethod
+    def _report_where(alias: str, student, klass, date_from):
+        """Общие условия фильтра отчёта (ученик / класс / период) для
+        ветки, где таблица результатов имеет псевдоним alias, а ученики —
+        s. Дата — ISO-текст: сравнение >= лексикографическое, что для
+        YYYY-MM-DD совпадает с хронологией (инвариант Д-2)."""
+        conds, params = [], []
+        if student is not None:
+            conds.append(f"{alias}.student_id = %s")
+            params.append(student)
+        if klass is not None:
+            conds.append("s.class = %s")
+            params.append(klass)
+        if date_from is not None:
+            conds.append(f"{alias}.date >= %s")
+            params.append(date_from)
+        return conds, params
+
+    def get_report_students(self) -> list[str]:
+        """Ученики для фильтра «Ученик» вкладки «Отчёты»: та же числовая
+        сортировка, что в списке админ-панели (первое число имени, Д-11)."""
+        with DatabaseConnection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT student_id FROM students
+                    ORDER BY
+                        CAST(
+                            COALESCE(
+                                LEFT((regexp_match(student_id, '\\d+'))[1], 9),
+                                '0'
+                            ) AS INTEGER
+                        ) NULLS LAST
+                    """
+                )
+                return [row[0] for row in cur.fetchall()]
+
+    def get_report_subjects(self) -> list[str]:
+        """Динамический список предметов фильтра «Предмет» (ТЗ §1.1):
+        DISTINCT subject из task_results — математика, литература,
+        русский язык и любые другие пройденные предметы."""
+        with DatabaseConnection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT DISTINCT subject FROM task_results"
+                    " ORDER BY subject"
+                )
+                return [row[0] for row in cur.fetchall()]
+
+    def get_report_rows(self, student=None, klass=None, subject=None,
+                        date_from=None) -> list[dict]:
+        """Таблица результатов вкладки «Отчёты» (ТЗ §1.2): UNION ALL
+        буквенных диктантов и тренировок заданий. Колонки: дата, ученик,
+        класс, предмет, тема, решено c/n, оценка 2..5, завершён.
+
+        subject=None — все работы; DICTATIONS_SUBJECT — только диктанты;
+        конкретный предмет — только его тренировки. Сортировка по дате
+        (ISO-текст сортируется хронологически), свежие сверху."""
+        d_conds, d_params = self._report_where("r", student, klass, date_from)
+        t_conds, t_params = self._report_where("t", student, klass, date_from)
+        parts, params = [], []
+        if subject is None or subject == self.DICTATIONS_SUBJECT:
+            where = (" WHERE " + " AND ".join(d_conds)) if d_conds else ""
+            parts.append(f"""
+                SELECT r.id, r.date, s.student_id AS student, s.class,
+                       '{self.DICTATIONS_SUBJECT}' AS subject,
+                       r.dictation_name AS topic,
+                       {self.DICTATION_WORDS} - r.unsolved AS solved,
+                       {self.DICTATION_WORDS} AS total,
+                       r.grade, r.completed
+                FROM dictation_results r
+                JOIN students s ON s.student_id = r.student_id{where}
+            """)
+            params += d_params
+        if subject is None or subject != self.DICTATIONS_SUBJECT:
+            conds = list(t_conds)
+            t_params = list(t_params)
+            if subject is not None:
+                conds.insert(0, "t.subject = %s")
+                t_params.insert(0, subject)
+            where = (" WHERE " + " AND ".join(conds)) if conds else ""
+            parts.append(f"""
+                SELECT t.id, t.date, s.student_id AS student, s.class,
+                       t.subject, t.topic, t.solved, t.total,
+                       t.grade, t.completed
+                FROM task_results t
+                JOIN students s ON s.student_id = t.student_id{where}
+            """)
+            params += t_params
+        sql = " UNION ALL ".join(parts) + \
+              " ORDER BY date DESC, student, subject, id"
+        with DatabaseDictConnection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, params)
+                return [dict(row) for row in cur.fetchall()]
+
+    def get_report_summary(self, student=None, klass=None, subject=None,
+                           date_from=None) -> dict:
+        """Сводка по фильтру (ТЗ §1.3): число работ, средний балл
+        (оценки 2..5, NULL-оценки старых строк пропускаются) и доля
+        заданий, решённых с первой попытки — числитель/знаменатель:
+        - буквенные диктанты: (10 − errors)/10 (n = 10 слов, П-53);
+        - тренировки: solved_first/total по task_items;
+        - старые записи до этапа 2: та же формула по errors — попытки
+          не хранятся, деградации нет.
+        Пустая выборка: works=0, avg_grade=None, доли 0/0 (вкладка
+        показывает «нет данных», не молчание)."""
+        works = 0
+        grade_count = 0
+        grade_sum = 0
+        first_solved = 0
+        first_total = 0
+        with DatabaseConnection() as conn:
+            with conn.cursor() as cur:
+                if subject is None or subject == self.DICTATIONS_SUBJECT:
+                    conds, params = self._report_where(
+                        "r", student, klass, date_from)
+                    where = (" WHERE " + " AND ".join(conds)) if conds else ""
+                    cur.execute(f"""
+                        SELECT COUNT(*), COUNT(grade),
+                               COALESCE(SUM(grade), 0),
+                               COALESCE(SUM(r.errors), 0)
+                        FROM dictation_results r
+                        JOIN students s ON s.student_id = r.student_id{where}
+                    """, params)
+                    rows_d, gcnt, gsum, errors_sum = cur.fetchone()
+                    works += rows_d
+                    grade_count += gcnt
+                    grade_sum += gsum
+                    # n = 10 на каждый диктант (П-53), ошибки — не с первой
+                    first_solved += self.DICTATION_WORDS * rows_d - errors_sum
+                    first_total += self.DICTATION_WORDS * rows_d
+                if subject is None or subject != self.DICTATIONS_SUBJECT:
+                    conds, params = self._report_where(
+                        "t", student, klass, date_from)
+                    if subject is not None:
+                        conds.insert(0, "t.subject = %s")
+                        params.insert(0, subject)
+                    where = (" WHERE " + " AND ".join(conds)) if conds else ""
+                    cur.execute(f"""
+                        SELECT COUNT(*), COUNT(grade),
+                               COALESCE(SUM(grade), 0)
+                        FROM task_results t
+                        JOIN students s ON s.student_id = t.student_id{where}
+                    """, params)
+                    rows_t, gcnt, gsum = cur.fetchone()
+                    works += rows_t
+                    grade_count += gcnt
+                    grade_sum += gsum
+                    conds, params = self._report_where(
+                        "r", student, klass, date_from)
+                    if subject is not None:
+                        conds.insert(0, "r.subject = %s")
+                        params.insert(0, subject)
+                    where = (" WHERE " + " AND ".join(conds)) if conds else ""
+                    cur.execute(f"""
+                        SELECT COALESCE(SUM(i.solved_first::int), 0),
+                               COUNT(i.id)
+                        FROM task_items i
+                        JOIN task_results r ON r.id = i.result_id
+                        JOIN students s ON s.student_id = r.student_id{where}
+                    """, params)
+                    first, total = cur.fetchone()
+                    first_solved += first
+                    first_total += total
+        return {
+            "works":        works,
+            "avg_grade":    round(grade_sum / grade_count, 1)
+                            if grade_count else None,
+            "first_solved": first_solved,
+            "first_total":  first_total,
+        }
+
+    def get_report_dictation_mistakes(self, student=None, klass=None,
+                                      subject=None, date_from=None,
+                                      limit: int = 20) -> list[tuple]:
+        """Топ слов буквенных диктантов с числом повторений (ТЗ §1.4) по
+        текущему фильтру. Конкретный предмет фильтра исключает ветку
+        диктантов — слов не будет."""
+        if subject is not None and subject != self.DICTATIONS_SUBJECT:
+            return []
+        conds, params = self._report_where("r", student, klass, date_from)
+        where = (" WHERE " + " AND ".join(conds)) if conds else ""
+        with DatabaseConnection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(f"""
+                    SELECT m.word, COUNT(*) AS times
+                    FROM dictation_mistakes m
+                    JOIN dictation_results r ON r.id = m.result_id
+                    JOIN students s ON s.student_id = r.student_id{where}
+                    GROUP BY m.word
+                    ORDER BY times DESC, m.word
+                    LIMIT %s
+                """, params + [limit])
+                return [(row[0], row[1]) for row in cur.fetchall()]
+
+    def get_report_task_attempts(self, student=None, klass=None,
+                                 subject=None, date_from=None) -> list[dict]:
+        """Все попытки заданий тренировок по фильтру — сырьё для «Частых
+        ошибок» (ТЗ §1.4). Правильность попытки решает не SQL, а единый
+        компаратор core.answers в reports.errors.collect_task_errors:
+        ответ, верный по ЛЮБОМУ эталону, ошибкой не считается. Эталоны
+        материалов подтягиваются из content_items (несколько через «;»)
+        по классу/предмету/теме/тексту задания."""
+        if subject == self.DICTATIONS_SUBJECT:
+            return []
+        conds, params = self._report_where("r", student, klass, date_from)
+        if subject is not None:
+            conds.insert(0, "r.subject = %s")
+            params.insert(0, subject)
+        where = (" WHERE " + " AND ".join(conds)) if conds else ""
+        with DatabaseDictConnection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(f"""
+                    SELECT i.id AS item_id, i.prompt, i.correct,
+                           r.student_id AS student,
+                           a.attempt_no, a.answer,
+                           agg.answers AS extra_answers
+                    FROM task_attempts a
+                    JOIN task_items i ON i.id = a.item_id
+                    JOIN task_results r ON r.id = i.result_id
+                    JOIN students s ON s.student_id = r.student_id
+                    LEFT JOIN LATERAL (
+                        SELECT string_agg(DISTINCT c.answers, ';') AS answers
+                        FROM content_items c
+                        WHERE c.class = s.class
+                          AND c.subject = r.subject
+                          AND c.topic = r.topic
+                          AND c.text = i.prompt
+                    ) agg ON TRUE{where}
+                    ORDER BY i.id, a.attempt_no
+                """, params)
+                return [dict(row) for row in cur.fetchall()]
