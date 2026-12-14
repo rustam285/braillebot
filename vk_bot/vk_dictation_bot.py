@@ -146,14 +146,22 @@ def db_get_all_students() -> list:
 
 
 def db_get_student_dates(student_id: str) -> list:
+    """Даты с любыми результатами: диктанты и тренировки заданий
+    (этап 5 — рядом с буквенными диктантами видны математика,
+    русский язык, литература и другие предметы)."""
     rows = db_query(
-        "SELECT DISTINCT date FROM dictation_results WHERE student_id = %s ORDER BY date",
-        (student_id,), fetchall=True
+        "SELECT DISTINCT date FROM dictation_results WHERE student_id = %s"
+        " UNION"
+        " SELECT DISTINCT date FROM task_results WHERE student_id = %s"
+        " ORDER BY date",
+        (student_id, student_id), fetchall=True
     )
     return [r[0] for r in rows]
 
 
 def db_get_results_for_date(student_id: str, date: str) -> list:
+    """Все работы ученика за дату: буквенные диктанты и тренировки
+    заданий (этап 5, ТЗ §2) — предмет, тема, оценка 2..5, решено/всего."""
     rows = db_query(
         """
         SELECT r.dictation_name, r.errors, r.grade,
@@ -166,16 +174,50 @@ def db_get_results_for_date(student_id: str, date: str) -> list:
         """,
         (student_id, date), fetchall=True
     )
-    return [dict(r) for r in rows]
+    dictations = [dict(r) for r in rows]
+    rows = db_query(
+        """
+        SELECT subject, topic, grade, solved, total, completed
+        FROM task_results
+        WHERE student_id = %s AND date = %s
+        ORDER BY id
+        """,
+        (student_id, date), fetchall=True
+    )
+    trainings = [dict(r) for r in rows]
+    return dictations, trainings
 
 
 def db_get_summary(student_id: str) -> dict:
+    """Сводка по ученику: диктанты и тренировки заданий вместе
+    (этап 5): одна общая средняя оценка 2..5 по всем работам,
+    решено/всего — по тренировкам (доля «с первой попытки» у слов
+    диктантов хранится как errors — в сводке не смешивается)."""
     row = db_query(
         """
-        SELECT COUNT(*), SUM(errors), ROUND(AVG(grade), 1), MAX(date), COUNT(DISTINCT date)
-        FROM dictation_results WHERE student_id = %s
+        SELECT
+            (SELECT COUNT(*) FROM dictation_results WHERE student_id = %s),
+            (SELECT COALESCE(SUM(errors), 0) FROM dictation_results WHERE student_id = %s),
+            (SELECT ROUND(AVG(grade), 1) FROM (
+                 SELECT grade FROM dictation_results WHERE student_id = %s
+                 UNION ALL
+                 SELECT grade FROM task_results WHERE student_id = %s
+             ) g),
+            (SELECT MAX(date) FROM (
+                 SELECT date FROM dictation_results WHERE student_id = %s
+                 UNION ALL
+                 SELECT date FROM task_results WHERE student_id = %s
+             ) d),
+            (SELECT COUNT(DISTINCT date) FROM (
+                 SELECT date FROM dictation_results WHERE student_id = %s
+                 UNION ALL
+                 SELECT date FROM task_results WHERE student_id = %s
+             ) s),
+            (SELECT COUNT(*) FROM task_results WHERE student_id = %s),
+            (SELECT COALESCE(SUM(solved), 0) FROM task_results WHERE student_id = %s),
+            (SELECT COALESCE(SUM(total), 0) FROM task_results WHERE student_id = %s)
         """,
-        (student_id,), fetchone=True
+        ((student_id,) * 11), fetchone=True
     )
     return {
         "total_dictations": row[0] or 0,
@@ -183,6 +225,9 @@ def db_get_summary(student_id: str) -> dict:
         "avg_grade":        float(row[2]) if row[2] else 0.0,
         "last_date":        row[3] or "—",
         "total_sessions":   row[4] or 0,
+        "total_trainings":  row[5] or 0,
+        "tasks_solved":     row[6] or 0,
+        "tasks_total":      row[7] or 0,
     }
 
 
@@ -272,26 +317,32 @@ def kb_student_dates(dates: list) -> str:
 #  ФОРМАТИРОВАНИЕ
 # ─────────────────────────────────────────────
 def format_summary(student_id: str) -> str:
-    s    = db_get_summary(student_id)
-    # Шкала 2..5 (этап 2): средняя 4,5+ — «5», 3,5+ — «4» (бывшие
-    # пороги 9/7 десятибалльной шкалы в пересчёте на долю)
+    s = db_get_summary(student_id)
+    # Средняя оценка — одна общая по диктантам и тренировкам (решение
+    # владельца, П-53). Пороги шкалы 2..5 (этап 2): 4,5+ — «5»-уровень,
+    # 3,5+ — «4»-уровень (бывшие 9/7 десятибалльной шкалы)
     mark = "🟢" if s["avg_grade"] >= 4.5 else ("🟡" if s["avg_grade"] >= 3.5 else "🔴")
+    works = (f"Диктантов: {s['total_dictations']}"
+             if not s["total_trainings"]
+             else f"Диктантов: {s['total_dictations']}  |  Тренировок: {s['total_trainings']}")
+    tasks = (f"\n✅ Заданий решено: {s['tasks_solved']} из {s['tasks_total']}"
+             if s["total_trainings"] else "")
     return (
         f"👤 {student_id}\n"
-        f"📅 Сессий: {s['total_sessions']}  |  Диктантов: {s['total_dictations']}\n"
-        f"⚠️  Всего ошибок: {s['total_errors']}\n"
+        f"📅 Сессий: {s['total_sessions']}  |  {works}\n"
+        f"⚠️  Всего ошибок: {s['total_errors']}{tasks}\n"
         f"{mark} Средняя оценка: {s['avg_grade']}\n"
         f"🗓 Последний сеанс: {s['last_date']}"
     )
 
 
 def format_date_detail(student_id: str, date: str) -> str:
-    results = db_get_results_for_date(student_id, date)
-    if not results:
+    dictations, trainings = db_get_results_for_date(student_id, date)
+    if not dictations and not trainings:
         return f"❌ Нет данных для {student_id} на {date}."
 
     lines = [f"📋 {student_id} — {date}\n"]
-    for r in results:
+    for r in dictations:
         # оценка теоретически может быть NULL в БД — не роняем отчёт
         grade_val = r["grade"] if r["grade"] is not None else 0
         grade_str = str(r["grade"]) if r["grade"] is not None else "—"
@@ -301,6 +352,17 @@ def format_date_detail(student_id: str, date: str) -> str:
         lines.append(f"   Оценка: {grade_str}  |  Ошибок: {r['errors']}")
         if r["mistakes"]:
             lines.append(f"   Ошибки: {', '.join(r['mistakes'])}")
+        lines.append("")
+    for t in trainings:
+        # Тренировки заданий (этап 5): предмет, тема, оценка 2..5,
+        # решено/всего; completed=false — пометка досрочного выхода
+        grade = t["grade"]
+        grade_str = str(grade) if grade is not None else "—"
+        mark = ("🟢" if grade >= 4.5 else
+                ("🟡" if grade >= 3.5 else "🔴")) if grade is not None else "⚪"
+        note = "" if t["completed"] else " (прервана)"
+        lines.append(f"{mark} {t['subject']} — {t['topic']}{note}")
+        lines.append(f"   Оценка: {grade_str}  |  Решено: {t['solved']} из {t['total']}")
         lines.append("")
     return "\n".join(lines).strip()
 
